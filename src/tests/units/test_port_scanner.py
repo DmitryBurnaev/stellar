@@ -43,6 +43,25 @@ async def test_tcp_scan_fails_on_network_error(monkeypatch: pytest.MonkeyPatch) 
     assert error.value.errno == errno.ENETUNREACH
 
 
+async def test_tcp_scan_progress_includes_classified_results(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    writer = MagicMock()
+    writer.wait_closed = AsyncMock()
+
+    async def connect(address: str, port: int) -> tuple[None, MagicMock]:
+        if port == 1:
+            return None, writer
+        if port == 2:
+            raise TimeoutError()
+        raise ConnectionRefusedError(errno.ECONNREFUSED, "refused")
+
+    monkeypatch.setattr("src.modules.port_scanner.asyncio.open_connection", connect)
+    progress = AsyncMock()
+    await port_scanner.scan_tcp_ports("192.0.2.1", ports=range(1, 513), progress=progress)
+    progress.assert_awaited_once_with(512, 512, [1], 1)
+
+
 async def test_tcp_scan_bounds_concurrency(monkeypatch: pytest.MonkeyPatch) -> None:
     active = 0
     maximum = 0

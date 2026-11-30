@@ -13,6 +13,7 @@ from src.db.models import BaseModel, Token
 from src.utils import admin_get_link
 from src.modules.auth.tokens import make_api_token
 from src.modules.admin.views.base import BaseModelView, FormDataType
+from src.modules.admin.fields import MoscowDateTimeField
 from src.modules.auth.permissions import Permission
 
 if TYPE_CHECKING:
@@ -29,6 +30,9 @@ class TokenAdminView(BaseModelView, model=Token):
     icon = "fa-solid fa-key"
     column_list = (Token.id, Token.user, Token.is_active, Token.expires_at)
     form_columns = (Token.user, Token.name, Token.expires_at)
+    form_overrides = {"expires_at": MoscowDateTimeField}
+    form_args = {"expires_at": {"render_kw": {"placeholder": "21 фев 2026 10:21"}}}
+    column_labels = {Token.expires_at: "Expires at (МСК)", Token.created_at: "Created at (МСК)"}
     can_edit = False
     column_formatters = {
         Token.id: lambda model, a: admin_get_link(cast(BaseModel, model), target="details")

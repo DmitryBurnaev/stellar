@@ -1,5 +1,6 @@
 import datetime
 import logging
+from zoneinfo import ZoneInfo
 from typing import TypeVar, Callable, ParamSpec, Any, TYPE_CHECKING, Literal
 
 import markupsafe
@@ -19,6 +20,21 @@ if TYPE_CHECKING:
 
 __all__ = ("singleton", "universal_exception_handler")
 logger = logging.getLogger(__name__)
+MOSCOW = ZoneInfo("Europe/Moscow")
+RUSSIAN_MONTHS = (
+    "янв",
+    "фев",
+    "мар",
+    "апр",
+    "май",
+    "июн",
+    "июл",
+    "авг",
+    "сен",
+    "окт",
+    "ноя",
+    "дек",
+)
 T = TypeVar("T")
 C = TypeVar("C")
 P = ParamSpec("P")
@@ -100,6 +116,21 @@ def utcnow(skip_tz: bool = True) -> datetime.datetime:
     if skip_tz:
         dt = dt.replace(tzinfo=None)
     return dt
+
+
+def format_moscow_datetime(value: datetime.datetime | str | None) -> str:
+    """Display stored UTC dates in Moscow time without relying on system locale."""
+    if value is None:
+        return "Unknown"
+    if isinstance(value, str):
+        try:
+            value = datetime.datetime.fromisoformat(value)
+        except ValueError:
+            return "Unknown"
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=datetime.UTC)
+    local = value.astimezone(MOSCOW)
+    return f"{local.day:02d} {RUSSIAN_MONTHS[local.month - 1]} {local.year:04d} {local:%H:%M}"
 
 
 def decohints(decorator: Callable[..., Any]) -> Callable[..., Any]:

@@ -16,7 +16,7 @@ from src.db.models import User, Server, ServerDomain, ServerGroup, ServerCheck, 
 from src.db import session as db_session
 from src.modules.server_checks import collect_server
 from src.modules.ssh import SSHError
-from src.utils import utcnow
+from src.utils import format_moscow_datetime, utcnow
 from src.modules.web.auth import (
     authenticate_web_user,
     login_web_user,
@@ -44,6 +44,7 @@ favorites_router = APIRouter(
 DashboardUser: TypeAlias = Annotated[User, Depends(dashboard_access)]
 InventoryUser: TypeAlias = Annotated[User, Depends(inventory_access)]
 templates = Jinja2Templates(directory=APP_DIR / "modules" / "web" / "templates")
+templates.env.filters["moscow_datetime"] = format_moscow_datetime
 STATIC_ASSETS_DIR = APP_DIR / "static"
 
 
@@ -344,6 +345,8 @@ async def port_scan_status(server_id: int) -> dict[str, Any]:
         "status": check.status,
         "checked": result.get("checked", 0),
         "total": result.get("total", 65535),
+        "open_tcp_ports": result.get("open_tcp_ports", []),
+        "timed_out": result.get("timed_out", 0),
     }
 
 
