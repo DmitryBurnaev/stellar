@@ -1,4 +1,5 @@
 from typing import Any, Generator
+from datetime import datetime
 from unittest.mock import AsyncMock
 
 import pytest
@@ -6,6 +7,7 @@ from fastapi.routing import iter_route_contexts
 from starlette.testclient import TestClient
 
 from src.application import StellarAPP
+from src.db.models import Provider, Server, ServerCheck
 from src.modules.web import views
 from src.tests.mocks import MockUser
 
@@ -103,3 +105,42 @@ def test_dashboard_visibility_follows_grants(
     assert ("System health API" in response.text) is system
     assert (f'href="{test_app.settings.admin.base_url}/"' in response.text) is admin
     assert test_app.settings.app_version in response.text
+
+
+def test_scan_template_formats_progress_and_completed_results() -> None:
+    server = Server(
+        id=1, ip_address="192.0.2.1", ssh_alias="example", provider=Provider(name="test")
+    )
+    now = datetime(2026, 2, 21, 7, 21)
+    running = ServerCheck(
+        status="running",
+        started_at=now,
+        kind="ports",
+        result={"checked": 10, "total": 100, "open_tcp_ports": [22, 443], "timed_out": 3},
+    )
+    completed = ServerCheck(
+        status="succeeded",
+        started_at=now,
+        finished_at=now,
+        kind="ports",
+        result={"address": "192.0.2.1", "checked": 10, "open_tcp_ports": [22], "timed_out": 2},
+    )
+    rendered = views.templates.env.get_template("server_detail.html").render(
+        server=server,
+        latest_scan=running,
+        successful_scan=completed,
+        latest_ssh=None,
+        sections={},
+        section_dates={},
+        checks=[],
+        favorites=set(),
+        missing_favorites=[],
+        feature_access={"can_run_server_checks": True},
+        return_query="",
+        navigation=[],
+    )
+    assert "21 фев 2026 10:21 МСК" in rendered
+    assert "data-scan-closed>5</span>" in rendered
+    assert "Closed: 7" in rendered
+    assert 'class="open-port">22</span>' in rendered
+    assert 'class="open-port">443</span>' in rendered

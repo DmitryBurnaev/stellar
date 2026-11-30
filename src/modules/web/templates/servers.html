@@ -9,7 +9,7 @@
 </form>
 <div class="inventory-list">
 {% for server, status, checked_at in servers %}
-    <article class="inventory-row"><div><a href="/servers/{{ server.id }}?return_query={{ request.url.query | urlencode }}">{{ server.ip_address }}</a><p>{{ server.domains | map(attribute='name') | join(', ') or 'No domains' }}</p></div><div><span>{{ server.provider.name }}</span><p>{{ server.groups | map(attribute='name') | join(', ') or 'No group' }}</p></div><div class="inventory-status">{% if status in ('succeeded', 'partial') %}SSH reachable{% elif status == 'failed' %}Check failed{% else %}Not checked{% endif %}{% if checked_at %}<p>{{ checked_at }} UTC</p>{% endif %}</div></article>
+    <article class="inventory-row"><div><a href="/servers/{{ server.id }}?return_query={{ request.url.query | urlencode }}">{{ server.ip_address }}</a><p>{{ server.domains | map(attribute='name') | join(', ') or 'No domains' }}</p></div><div><span>{{ server.provider.name }}</span><p>{{ server.groups | map(attribute='name') | join(', ') or 'No group' }}</p></div><div class="inventory-status">{% if status in ('succeeded', 'partial') %}SSH reachable{% elif status == 'failed' %}Check failed{% else %}Not checked{% endif %}{% if checked_at %}<p>{{ checked_at | moscow_datetime }} МСК</p>{% endif %}</div></article>
 {% else %}<p class="inventory-empty">No servers found.</p>{% endfor %}
 </div>
 {% endblock %}

@@ -3,10 +3,12 @@ import datetime
 from typing import ClassVar, TypeAlias
 
 from sqladmin import ModelView, BaseView
+from sqladmin.formatters import BASE_FORMATTERS
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import Response
 from src.modules.auth.permissions import Permission
+from src.utils import format_moscow_datetime
 
 logger = logging.getLogger(__name__)
 FormDataType: TypeAlias = dict[str, str | int | datetime.datetime | None]
@@ -26,6 +28,7 @@ class BaseModelView(ModelView):
     can_export = False
     is_async = True
     custom_post_create: ClassVar[bool] = False
+    column_type_formatters = {**BASE_FORMATTERS, datetime.datetime: format_moscow_datetime}
 
     async def handle_post_create(self, request: Request, object_id: int) -> Response:
         if not self.custom_post_create:

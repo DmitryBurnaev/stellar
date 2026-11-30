@@ -8,6 +8,7 @@ from wtforms.validators import IPAddress, Optional, Regexp
 
 from src.db.models import Application, Provider, Server, ServerDomain, ServerGroup
 from src.modules.admin.views.base import BaseModelView
+from src.modules.admin.fields import MoscowDateTimeField
 from src.modules.auth.permissions import Permission
 
 
@@ -41,13 +42,15 @@ class ServerAdminView(BaseModelView, model=Server):
         Server.ssh_alias: "SSH alias",
         Server.os_name: "Operating system",
         Server.os_version: "OS version",
-        Server.last_updated_at: "Last manual update (UTC)",
+        Server.last_updated_at: "Last manual update (МСК)",
     }
     form_args = {
         "ip_address": {"validators": [IPAddress(ipv4=True, ipv6=True)]},
         "scan_address": {"validators": [Optional(), IPAddress(ipv4=True, ipv6=True)]},
         "ssh_alias": {"validators": [Regexp(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$")]},
+        "last_updated_at": {"render_kw": {"placeholder": "21 фев 2026 10:21"}},
     }
+    form_overrides = {"last_updated_at": MoscowDateTimeField}
     column_list = (Server.id, Server.ip_address, Server.provider, Server.os_name, Server.os_version)
     form_columns = (
         Server.ip_address,
