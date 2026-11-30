@@ -129,7 +129,13 @@ async def test_inventory_permissions_checks_and_favorites(
         assert (await client.post(f"/servers/{server_id}/ports")).status_code == 303
         assert (await client.post(f"/servers/{server_id}/ports")).status_code == 303
         status = await client.get(f"/servers/{server_id}/ports/status")
-        assert status.json() == {"status": "queued", "checked": 0, "total": 65535}
+        assert status.json() == {
+            "status": "queued",
+            "checked": 0,
+            "total": 65535,
+            "open_tcp_ports": [],
+            "timed_out": 0,
+        }
         async with inventory_database() as session:
             assert (
                 await session.scalar(

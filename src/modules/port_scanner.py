@@ -20,7 +20,7 @@ SCANNER_LOCK = 0x5354454C4C4152
 PORTS = range(1, 65536)
 CONCURRENCY = 128
 CONNECT_TIMEOUT = 0.75
-Progress = Callable[[int, int], Awaitable[None]]
+Progress = Callable[[int, int, list[int], int], Awaitable[None]]
 
 
 async def scan_tcp_ports(
@@ -60,7 +60,7 @@ async def scan_tcp_ports(
             completed += 1
             if progress is not None and completed % 512 == 0:
                 async with progress_lock:
-                    await progress(completed, len(ports))
+                    await progress(completed, len(ports), sorted(open_ports), timed_out)
 
     try:
         async with asyncio.TaskGroup() as group:
@@ -78,12 +78,20 @@ async def scan_tcp_ports(
     }
 
 
-async def _record_progress(check_id: int, checked: int, total: int) -> None:
+async def _record_progress(
+    check_id: int, checked: int, total: int, open_ports: list[int], timed_out: int
+) -> None:
     async with db_session.get_session_factory()() as session:
         async with session.begin():
             check = await session.get(ServerCheck, check_id)
             if check is not None and check.status == "running" and check.result:
-                check.result = {**check.result, "checked": checked, "total": total}
+                check.result = {
+                    **check.result,
+                    "checked": checked,
+                    "total": total,
+                    "open_tcp_ports": open_ports,
+                    "timed_out": timed_out,
+                }
 
 
 async def _run_next() -> bool:
@@ -115,8 +123,8 @@ async def _run_next() -> bool:
             check.status = "running"
             check.started_at = utcnow()
 
-    async def progress(checked: int, total: int) -> None:
-        await _record_progress(check_id, checked, total)
+    async def progress(checked: int, total: int, open_ports: list[int], timed_out: int) -> None:
+        await _record_progress(check_id, checked, total, open_ports, timed_out)
 
     try:
         result = await scan_tcp_ports(address, progress=progress)
