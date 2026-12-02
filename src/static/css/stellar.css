@@ -90,6 +90,7 @@ button { cursor: pointer; }
     gap: 1rem;
     margin-top: 1.5rem;
 }
+.status-card[hidden] { display: none; }
 .status-card h2, .api-card h2 { margin: 0 0 .375rem; font-size: 1rem; }
 .status-card p, .api-card p { margin: 0; color: #a8bdc5; line-height: 1.5; }
 .status-card .card-icon { width: 2.5rem; height: 2.5rem; }
@@ -140,6 +141,11 @@ a { color: #a8e7cf; }
 .detail-grid dd { margin: 0; overflow-wrap: anywhere; }
 .section-header, .component-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .section-header h2 { margin: 0; }
+.server-check { gap: 1rem; }
+.server-check-content { display: grid; gap: .75rem; }
+.server-check-content p, .server-check-content .form-alert { margin: 0; }
+.server-check-content .ssh-setup-hint { margin-top: .5rem; color: inherit; }
+@media (max-width: 440px) { .server-check .section-header { align-items: flex-start; flex-wrap: wrap; } }
 .component-list, .history-list { list-style: none; margin: .8rem 0; padding: 0; }
 .component-row { border-top: 1px solid #344951; padding: .65rem 0; }
 .component-row[hidden] { display: none; }
@@ -148,6 +154,8 @@ a { color: #a8e7cf; }
 .text-button { border: 0; background: transparent; color: #a8e7cf; text-align: right; }
 .history-list li { padding: .3rem 0; color: #c9dce0; }
 .port-list { display: flex; flex-wrap: wrap; gap: .5rem; }
+.port-warning { display: inline-block; color: #854d0e; background: #fef3c7; border-radius: .35rem; padding: .2rem .5rem; font-size: .85rem; font-weight: 600; }
+.inventory-row.has-port-warning { border-left: 4px solid #d99014; }
 .open-port { display: inline-block; border: 1px solid #428f77; border-radius: .4rem; background: #244b3d; color: #b2efdc; padding: .3rem .65rem; font-weight: 700; }
 .scan-progress { margin-top: 1rem; }
 .scan-progress-heading { display: flex; align-items: center; gap: .65rem; color: #b2efdc; font-weight: 600; }

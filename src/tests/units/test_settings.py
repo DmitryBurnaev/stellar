@@ -123,6 +123,7 @@ class TestGetSettings:
             "LOG_LEVEL": "DEBUG",
             "APP_HOST": "0.0.0.0",
             "APP_PORT": "8081",
+            "OPEN_PORTS_WARNING_THRESHOLD": "7",
             "HTTP_PROXY_URL": "socks5://127.0.0.1:8080",
             "FLAG_OFFLINE_MODE": "true",
             "WEB_SESSION_HTTPS_ONLY": "false",
@@ -134,6 +135,7 @@ class TestGetSettings:
         assert settings.log.level == "DEBUG"
         assert settings.app_host == "0.0.0.0"
         assert settings.app_port == 8081
+        assert settings.open_ports_warning_threshold == 7
         assert settings.web.session_https_only is False
 
     @patch.dict(os.environ, MINIMAL_ENV_VARS | {"LOG_LEVEL": "INVALID"})

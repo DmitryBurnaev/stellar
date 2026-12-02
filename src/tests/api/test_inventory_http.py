@@ -101,6 +101,7 @@ async def test_inventory_permissions_checks_and_favorites(
         assert (await client.get("/servers")).status_code == 403
         user.can_view_inventory = True
         assert "192.0.2.1" in (await client.get("/")).text
+        assert ">example</a>" in (await client.get("/")).text
         assert (await client.get("/servers?group=&q=192.0.2")).status_code == 200
         assert "192.0.2.1" in (await client.get("/servers?availability=unknown&group=0")).text
         assert (await client.post(f"/servers/{server_id}/check")).status_code == 403
@@ -134,6 +135,7 @@ async def test_inventory_permissions_checks_and_favorites(
             "checked": 0,
             "total": 65535,
             "open_tcp_ports": [],
+            "open_port_ranges": [],
             "timed_out": 0,
         }
         async with inventory_database() as session:
@@ -151,7 +153,14 @@ async def test_inventory_permissions_checks_and_favorites(
         ] == "succeeded"
         detail = await client.get(f"/servers/{server_id}")
         assert detail.status_code == 200
+        assert "<h1>example</h1>" in detail.text
         assert "Debian" in detail.text and "curl" in detail.text and "443" in detail.text
+        test_app.settings.open_ports_warning_threshold = 1
+        assert "Warning: 2 open ports" in (await client.get("/servers")).text
+        assert "Warning: 2 open ports" in (await client.get("/")).text
+        assert "Warning: exceeds limit of 1" in (await client.get(f"/servers/{server_id}")).text
+        test_app.settings.open_ports_warning_threshold = 2
+        assert "Warning: 2 open ports" not in (await client.get("/servers")).text
         monkeypatch.setattr(
             views, "collect_server", AsyncMock(side_effect=SSHError("SSH connection was refused"))
         )
@@ -242,6 +251,8 @@ async def test_simultaneous_checks_for_one_server_are_serialized(
 async def test_port_worker_recovers_and_uses_one_global_worker(
     inventory_database: async_sessionmaker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Keep the test's advisory lock independent of any running Stellar instance.
+    monkeypatch.setattr(port_scanner, "SCANNER_LOCK", uuid4().int & ((1 << 63) - 1))
     async with inventory_database() as session:
         server = Server(ip_address="192.0.2.3", ssh_alias="example", provider=Provider(name="Test"))
         session.add(server)

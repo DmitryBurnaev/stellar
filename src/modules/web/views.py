@@ -45,6 +45,49 @@ DashboardUser: TypeAlias = Annotated[User, Depends(dashboard_access)]
 InventoryUser: TypeAlias = Annotated[User, Depends(inventory_access)]
 templates = Jinja2Templates(directory=APP_DIR / "modules" / "web" / "templates")
 templates.env.filters["moscow_datetime"] = format_moscow_datetime
+
+
+def port_ranges(ports: list[int]) -> list[str]:
+    """Compress consecutive TCP ports into readable ranges."""
+    numbers = sorted(set(ports))
+    if not numbers:
+        return []
+    ranges = []
+    start = end = numbers[0]
+    for port in numbers[1:]:
+        if port == end + 1:
+            end = port
+        else:
+            ranges.append(str(start) if start == end else f"{start}–{end}")
+            start = end = port
+    ranges.append(str(start) if start == end else f"{start}–{end}")
+    return ranges
+
+
+templates.env.filters["port_ranges"] = port_ranges
+
+
+def latest_port_result() -> Any:
+    """Latest successful port scan, even if a subsequent attempt failed."""
+    return (
+        sa.select(ServerCheck.result)
+        .where(
+            ServerCheck.server_id == Server.id,
+            ServerCheck.kind == "ports",
+            ServerCheck.status == "succeeded",
+        )
+        .order_by(ServerCheck.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+
+
+def open_port_count(result: dict[str, Any] | None) -> int | None:
+    if not result or not isinstance(result.get("open_tcp_ports"), list):
+        return None
+    return len(set(result["open_tcp_ports"]))
+
+
 STATIC_ASSETS_DIR = APP_DIR / "static"
 
 
@@ -168,22 +211,28 @@ async def logout(request: Request) -> RedirectResponse:
 @dashboard_router.get("/", response_class=HTMLResponse, response_model=None)
 async def dashboard(request: Request, user: DashboardUser) -> HTMLResponse:
     """Render the dashboard after authentication and successful application startup."""
-    servers: list[Server] = []
+    servers: list[tuple[Server, int | None]] = []
     if has_permission(user, Permission.INVENTORY):
         async with db_session.get_session_factory()() as session:
             statement = (
-                sa.select(Server)
+                sa.select(Server, latest_port_result())
                 .options(selectinload(Server.groups), selectinload(Server.domains))
                 .order_by(Server.ip_address)
             )
-            servers = list((await session.scalars(statement)).unique().all())
+            servers = [
+                (row[0], open_port_count(row[1]))
+                for row in (await session.execute(statement)).all()
+            ]
     return render_template(
         request,
         "dashboard.html",
         title="Dashboard",
         current="dashboard",
         current_user=user,
-        context={"servers": servers},
+        context={
+            "servers": servers,
+            "port_warning_threshold": request.app.settings.open_ports_warning_threshold,
+        },
     )
 
 
@@ -233,17 +282,13 @@ async def server_list(
         statement = statement.where(latest_status.is_(None))
     async with db_session.get_session_factory()() as session:
         rows = (
-            (
-                await session.execute(
-                    statement.add_columns(latest_status, latest_checked_at).order_by(
-                        Server.ip_address
-                    )
-                )
+            await session.execute(
+                statement.add_columns(
+                    latest_status, latest_checked_at, latest_port_result()
+                ).order_by(Server.ip_address)
             )
-            .unique()
-            .all()
-        )
-        servers = [(row[0], row[1], row[2]) for row in rows]
+        ).all()
+        servers = [(row[0], row[1], row[2], open_port_count(row[3])) for row in rows]
         groups = (await session.scalars(sa.select(ServerGroup).order_by(ServerGroup.name))).all()
     return render_template(
         request,
@@ -257,6 +302,7 @@ async def server_list(
             "q": q,
             "group": group,
             "availability": availability,
+            "port_warning_threshold": request.app.settings.open_ports_warning_threshold,
         },
     )
 
@@ -311,7 +357,7 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
     return render_template(
         request,
         "server_detail.html",
-        title=str(server),
+        title=server.ssh_alias,
         current="servers",
         current_user=user,
         context={
@@ -321,6 +367,7 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
             "latest_ssh": latest_ssh,
             "latest_scan": latest_scan,
             "successful_scan": successful_scan,
+            "port_warning_threshold": request.app.settings.open_ports_warning_threshold,
             "sections": sections,
             "section_dates": section_dates,
             "favorites": favorite_keys,
@@ -346,6 +393,7 @@ async def port_scan_status(server_id: int) -> dict[str, Any]:
         "checked": result.get("checked", 0),
         "total": result.get("total", 65535),
         "open_tcp_ports": result.get("open_tcp_ports", []),
+        "open_port_ranges": port_ranges(result.get("open_tcp_ports", [])),
         "timed_out": result.get("timed_out", 0),
     }
 

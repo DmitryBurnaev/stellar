@@ -86,8 +86,11 @@ package or image as a favorite in the server detail page. The recorded last manu
 update is entered in SQLAdmin and is separate from a check.
 
 Start a TCP port scan from the server page. Stellar checks ports 1–65535 in the
-background from the host on which it runs. It displays open ports, progress and
-the number of connections that timed out or were filtered. Results reflect the
+background from the host on which it runs. It displays open ports grouped into
+consecutive ranges and the scan progress. Servers with more than 20 open ports
+are highlighted based on their last successful scan. Set
+`OPEN_PORTS_WARNING_THRESHOLD` to change this threshold (a non-negative integer).
+Results reflect the
 network path from that host. Scans run one at a time and the application marks an
 interrupted scan as failed after a restart.
 
