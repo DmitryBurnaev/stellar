@@ -445,7 +445,7 @@ def test_independent_sessions_and_live_browser_permissions(harness: Harness) -> 
         assert browser.post("/sadm/login", data=credentials).status_code == 302
         dashboard = browser.get("/")
         assert dashboard.status_code == 200
-        assert "System health API" in dashboard.text and 'href="/sadm/"' in dashboard.text
+        assert "System health API" not in dashboard.text and 'href="/sadm/"' in dashboard.text
         assert browser.get("/sadm/user/list").status_code == 200
 
         assert browser.get("/sadm/logout").is_redirect

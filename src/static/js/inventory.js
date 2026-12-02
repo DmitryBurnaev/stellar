@@ -36,10 +36,8 @@ if (pendingScan) {
             progress.max = scan.total;
             progress.value = scan.checked;
             pendingScan.querySelector("[data-scan-open-count]").textContent = scan.open_tcp_ports.length;
-            pendingScan.querySelector("[data-scan-closed]").textContent = scan.checked - scan.open_tcp_ports.length - scan.timed_out;
-            pendingScan.querySelector("[data-scan-timeout]").textContent = scan.timed_out;
             const ports = pendingScan.querySelector("[data-scan-open-ports]");
-            ports.replaceChildren(...scan.open_tcp_ports.map((port) => {
+            ports.replaceChildren(...scan.open_port_ranges.map((port) => {
                 const item = document.createElement("span");
                 item.className = "open-port";
                 item.textContent = port;
