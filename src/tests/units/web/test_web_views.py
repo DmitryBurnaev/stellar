@@ -1,5 +1,6 @@
 from typing import Any, Generator
 from datetime import datetime
+from types import SimpleNamespace
 import re
 from unittest.mock import AsyncMock
 
@@ -128,7 +129,8 @@ def test_dashboard_visibility_follows_grants(
     response = web_client.get("/")
     assert response.status_code == 200
     assert "System overview" in response.text
-    assert ("System health API" in response.text) is system
+    assert "System health API" not in response.text
+    assert 'aria-label="Control panel status" hidden' in response.text
     assert (f'href="{test_app.settings.admin.base_url}/"' in response.text) is admin
     assert test_app.settings.app_version in response.text
 
@@ -142,7 +144,7 @@ def test_scan_template_formats_progress_and_completed_results() -> None:
         status="running",
         started_at=now,
         kind="ports",
-        result={"checked": 10, "total": 100, "open_tcp_ports": [22, 443], "timed_out": 3},
+        result={"checked": 10, "total": 100, "open_tcp_ports": [22, 443, 444, 445], "timed_out": 3},
     )
     completed = ServerCheck(
         status="succeeded",
@@ -155,6 +157,7 @@ def test_scan_template_formats_progress_and_completed_results() -> None:
         server=server,
         latest_scan=running,
         successful_scan=completed,
+        port_warning_threshold=0,
         latest_ssh=None,
         sections={},
         section_dates={},
@@ -166,7 +169,70 @@ def test_scan_template_formats_progress_and_completed_results() -> None:
         navigation=[],
     )
     assert "21 фев 2026 10:21 МСК" in rendered
-    assert "data-scan-closed>5</span>" in rendered
-    assert "Closed: 7" in rendered
+    assert "<h1>example</h1>" in rendered
+    assert "<dt>IP address</dt><dd>192.0.2.1</dd>" in rendered
+    assert "Closed:" not in rendered
+    assert "Timed out / filtered:" not in rendered
+    assert "Warning: exceeds limit of 0" in rendered
     assert 'class="open-port">22</span>' in rendered
-    assert 'class="open-port">443</span>' in rendered
+    assert 'class="open-port">443–445</span>' in rendered
+
+
+def test_server_check_shows_ssh_setup_guidance() -> None:
+    server = Server(
+        id=1, ip_address="192.0.2.1", ssh_alias="example", provider=Provider(name="test")
+    )
+    latest = ServerCheck(
+        status="failed",
+        started_at=datetime(2026, 2, 21, 7, 21),
+        kind="ssh",
+        error="SSH configuration and known hosts files are required",
+    )
+    rendered = views.templates.env.get_template("server_detail.html").render(
+        server=server,
+        latest_ssh=latest,
+        latest_scan=None,
+        successful_scan=None,
+        sections={},
+        section_dates={},
+        checks=[],
+        favorites=set(),
+        missing_favorites=[],
+        feature_access={"can_run_server_checks": True},
+        return_query="",
+        navigation=[],
+    )
+    assert 'class="server-check-content"' in rendered
+    assert "SSH_CONFIG_FILE" in rendered and "SSH_KNOWN_HOSTS_FILE" in rendered
+    assert "restart Stellar" in rendered
+
+
+@pytest.mark.parametrize(
+    ("ports", "expected"),
+    [([], []), ([22], ["22"]), ([4, 2, 3, 10, 10, 12, 13], ["2–4", "10", "12–13"])],
+)
+def test_port_ranges(ports: list[int], expected: list[str]) -> None:
+    assert views.port_ranges(ports) == expected
+
+
+@pytest.mark.parametrize(("count", "warning"), [(None, False), (20, False), (21, True)])
+def test_server_list_highlights_only_counts_over_threshold(
+    count: int | None, warning: bool
+) -> None:
+    server = Server(
+        id=1, ip_address="192.0.2.1", ssh_alias="example", provider=Provider(name="test")
+    )
+    rendered = views.templates.env.get_template("servers.html").render(
+        servers=[(server, None, None, count)],
+        request=SimpleNamespace(url=SimpleNamespace(query="")),
+        groups=[],
+        group="",
+        availability="",
+        q="",
+        port_warning_threshold=20,
+        navigation=[],
+    )
+    assert ("has-port-warning" in rendered) is warning
+    assert ">example</a>" in rendered
+    assert "192.0.2.1" in rendered
+    assert ("Warning: 21 open ports" in rendered) is warning
