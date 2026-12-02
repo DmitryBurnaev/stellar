@@ -1,0 +1,17 @@
+/* SQLAdmin's Select2 and flatpickr bundles do not follow Tabler's theme. */
+[data-bs-theme="dark"] .select2-container--default .select2-selection,
+[data-bs-theme="dark"] .select2-dropdown,
+[data-bs-theme="dark"] .select2-container--default .select2-search--dropdown .select2-search__field,
+[data-bs-theme="dark"] .flatpickr-calendar {
+    background: var(--tblr-bg-surface);
+    border-color: var(--tblr-border-color);
+    color: var(--tblr-body-color);
+}
+[data-bs-theme="dark"] .select2-container--default .select2-selection--single .select2-selection__rendered,
+[data-bs-theme="dark"] .select2-results__option,
+[data-bs-theme="dark"] .flatpickr-day,
+[data-bs-theme="dark"] .flatpickr-current-month,
+[data-bs-theme="dark"] .flatpickr-weekday { color: var(--tblr-body-color); }
+[data-bs-theme="dark"] .flatpickr-day:hover,
+[data-bs-theme="dark"] .flatpickr-day:focus { background: var(--tblr-bg-surface-secondary); }
+[data-bs-theme="dark"] .flatpickr-day.selected { background: var(--tblr-primary); color: #fff; }

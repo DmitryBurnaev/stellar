@@ -7,7 +7,7 @@
 </section>
 
 {% if feature_access.can_view_inventory %}
-<section class="inventory-card" aria-labelledby="servers-title">
+<section class="card inventory-card" aria-labelledby="servers-title">
     <div class="section-header"><h2 id="servers-title">Servers</h2><a href="/servers">Search and filter</a></div>
     <ul class="history-list">
     {% for server in servers %}
@@ -17,7 +17,7 @@
 </section>
 {% endif %}
 
-<section class="status-card" aria-label="Control panel status">
+<section class="card status-card" aria-label="Control panel status">
     <span class="card-icon">{{ icon_activity("icon") }}</span>
     <div class="status-details">
         <h2>Control panel</h2>
@@ -27,7 +27,7 @@
 </section>
 
 {% if feature_access.can_access_system_api %}
-<section class="api-card" aria-labelledby="system-api-title">
+<section class="card api-card" aria-labelledby="system-api-title">
     <h2 id="system-api-title">System health API</h2>
     <p>Use a bearer token to check the control panel from a monitoring client.</p>
     <code>GET /api/system/health/</code>
