@@ -3,8 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="/static/js/theme.js?v=3"></script>
     <title>Stellar — {{ title }}</title>
+    <link rel="stylesheet" href="/static/vendor/css/tabler.min.css">
     <link rel="stylesheet" href="/static/css/stellar.css?v={{ static_assets_version }}">
+    <link rel="stylesheet" href="/static/css/theme-control.css">
 </head>
 {% from "snippets/icons.html" import icon_activity, icon_dashboard, icon_star, icon_settings, icon_menu, icon_close, icon_chevron_down, icon_logout %}
 <body>
@@ -37,7 +40,10 @@
                 {% endfor %}
             </nav>
             <footer class="sidebar-footer">
-                <span>Version</span>
+                <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch to dark theme" title="Switch to dark theme">
+                    <svg class="theme-icon-sun" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
+                    <svg class="theme-icon-moon" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13z"/></svg>
+                </button>
                 <span class="version-badge">{{ app_version }}</span>
             </footer>
         </aside>

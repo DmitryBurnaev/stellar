@@ -4,12 +4,15 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
-    <link rel="stylesheet" href="{{ url_for('admin:statics', path='css/tabler.min.css') }}">
-    <link rel="stylesheet" href="{{ url_for('admin:statics', path='css/tabler-icons.min.css') }}">
-    <link rel="stylesheet" href="{{ url_for('admin:statics', path='css/fontawesome-all.min.css') }}">
-    <link rel="stylesheet" href="{{ url_for('admin:statics', path='css/select2.min.css') }}">
-    <link rel="stylesheet" href="{{ url_for('admin:statics', path='css/flatpickr.min.css') }}">
-    <link rel="stylesheet" href="{{ url_for('admin:statics', path='css/main.css') }}">
+    <script src="/static/js/theme.js?v=3"></script>
+    <link rel="stylesheet" href="/static/vendor/css/tabler.min.css">
+    <link rel="stylesheet" href="/static/vendor/css/tabler-icons.min.css">
+    <link rel="stylesheet" href="/static/vendor/css/fontawesome-all.min.css">
+    <link rel="stylesheet" href="/static/vendor/css/select2.min.css">
+    <link rel="stylesheet" href="/static/vendor/css/flatpickr.min.css">
+    <link rel="stylesheet" href="/static/vendor/css/main.css">
+    <link rel="stylesheet" href="/static/css/admin-theme.css">
+    <link rel="stylesheet" href="/static/css/theme-control.css">
     {% if admin.favicon_url %}
         <link rel="icon" href="{{ admin.favicon_url }}">
     {% endif %}
@@ -52,15 +55,15 @@
         {% endblock %}
     </main>
 {% endblock %}
-    <script type="text/javascript" src="{{ url_for('admin:statics', path='js/jquery.min.js') }}"></script>
-    <script type="text/javascript" src="{{ url_for('admin:statics', path='js/tabler.min.js') }}"></script>
-    <script type="text/javascript" src="{{ url_for('admin:statics', path='js/popper.min.js') }}"></script>
-    <script type="text/javascript" src="{{ url_for('admin:statics', path='js/bootstrap.min.js') }}"></script>
-    <script type="text/javascript" src="{{ url_for('admin:statics', path='js/select2.full.min.js') }}"></script>
-    <script type="text/javascript" src="{{ url_for('admin:statics', path='js/flatpickr.min.js') }}"></script>
-    <script type="text/javascript" src="{{ url_for('admin:statics', path='js/main.js') }}"></script>
+    <script type="text/javascript" src="/static/vendor/js/jquery.min.js"></script>
+    <script type="text/javascript" src="/static/vendor/js/bootstrap.bundle.min.js"></script>
+    <script type="text/javascript" src="/static/vendor/js/tabler.min.js"></script>
+    <script type="text/javascript" src="/static/vendor/js/select2.full.min.js"></script>
+    <script type="text/javascript" src="/static/vendor/js/flatpickr.min.js"></script>
+    <script type="text/javascript" src="/static/vendor/js/main.js"></script>
 {% block tail %}
 {% endblock %}
+    {% include 'theme_control.html' %}
 </body>
 
 </html>

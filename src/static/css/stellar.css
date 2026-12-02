@@ -157,3 +157,44 @@ a { color: #a8e7cf; }
 @keyframes scan-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .scan-spinner, .scan-starting::before { animation: none; } }
 @media (max-width: 600px) { .inventory-row { grid-template-columns: 1fr; gap: .5rem; } .component-row { align-items: flex-start; flex-direction: column; } }
+
+/* Stellar layout using the same Tabler palette and components as SQLAdmin. */
+:root { color-scheme: light; background: var(--tblr-bg-surface-secondary); color: var(--tblr-body-color); font-family: var(--tblr-body-font-family); }
+.pattern-bg, .login-page { background: var(--tblr-bg-surface-secondary); }
+.sidebar { background: #182433; border-color: #263547; }
+.topbar { background: var(--tblr-bg-surface); border-color: var(--tblr-border-color); }
+.topbar-title, .user-menu-button { color: var(--tblr-body-color); }
+.user-menu-button:hover, .icon-button:hover { background: var(--tblr-bg-surface-secondary); color: var(--tblr-body-color); }
+.icon-button { color: var(--tblr-secondary-color); }
+.page-heading h1 { color: var(--tblr-heading-color); }
+.inventory-card, .inventory-list, .status-card, .api-card, .login-card { background: var(--tblr-bg-surface); border-color: var(--tblr-border-color); box-shadow: var(--tblr-card-box-shadow); }
+.inventory-card p, .history-list li, .inventory-status, .status-card p, .api-card p { color: var(--tblr-body-color); }
+.muted, .inventory-row p, .detail-grid dt, .inventory-filters label, .component-search, .login-card > p, .login-form label { color: var(--tblr-secondary-color); }
+.inventory-row, .component-row { border-color: var(--tblr-border-color); }
+.inventory-filters input, .inventory-filters select, .component-search input, .login-form input { background: var(--tblr-bg-forms); border-color: var(--tblr-border-color); color: var(--tblr-body-color); }
+.primary-button { background: var(--tblr-primary); color: #fff; }
+.primary-button:hover { background: var(--tblr-primary-darken); color: #fff; }
+.text-button, a { color: var(--tblr-primary); }
+.login-brand { color: var(--tblr-body-color); }
+.api-card code { background: var(--tblr-bg-surface-secondary); color: var(--tblr-primary); }
+.user-menu-panel { background: var(--tblr-bg-surface); border-color: var(--tblr-border-color); }
+.user-menu-label, .user-menu-action { color: var(--tblr-body-color); }
+.user-menu-action:hover { background: var(--tblr-bg-surface-secondary); color: var(--tblr-body-color); }
+.scan-progress-heading { color: var(--tblr-primary); }
+.status-value { color: #147046; }
+.form-alert { color: #b42318 !important; }
+
+[data-bs-theme="dark"] { color-scheme: dark; }
+[data-bs-theme="dark"] .login-form label { color: var(--tblr-body-color); }
+[data-bs-theme="dark"] .text-button,
+[data-bs-theme="dark"] .scan-progress-heading,
+[data-bs-theme="dark"] a:not(.nav-link):not(.brand) { color: #8ec5fa; }
+[data-bs-theme="dark"] .primary-button { color: #fff; }
+[data-bs-theme="dark"] .status-value { color: #8fe2ba; }
+[data-bs-theme="dark"] .form-alert { color: #ffb4b4 !important; }
+
+/* Preserve the contrast of the dark navigation in both color schemes. */
+.sidebar .nav-link { color: #c9dce0; }
+.sidebar .nav-link:hover, .sidebar .nav-link.is-active { color: #fff; }
+.sidebar .icon-button { color: #c9dce0; }
+.sidebar .icon-button:hover { background: #344951; color: #fff; }
