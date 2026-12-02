@@ -1,5 +1,6 @@
 from typing import Any, Generator
 from datetime import datetime
+import re
 from unittest.mock import AsyncMock
 
 import pytest
@@ -7,6 +8,7 @@ from fastapi.routing import iter_route_contexts
 from starlette.testclient import TestClient
 
 from src.application import StellarAPP
+from src.constants import APP_DIR
 from src.db.models import Provider, Server, ServerCheck
 from src.modules.web import views
 from src.tests.mocks import MockUser
@@ -52,7 +54,31 @@ def test_login_page_and_static_assets_render(web_client: TestClient) -> None:
     assert "Sign in" in response.text
     assert "Stellar" in response.text
     assert web_client.get("/static/css/stellar.css").status_code == 200
+    tabler = web_client.get("/static/vendor/css/tabler.min.css")
+    assert tabler.status_code == 200
+    assert "Tabler v" in tabler.text
+    assert "/static/vendor/css/tabler.min.css" in response.text
+    assert "/static/js/theme.js" in response.text
+    assert web_client.get("/static/js/theme.js").status_code == 200
+    assert web_client.get("/static/css/admin-theme.css").status_code == 200
     assert web_client.get("/static/js/web-ui.js").status_code == 200
+
+
+def test_admin_vendor_assets_and_fonts_are_served_locally(web_client: TestClient) -> None:
+    template = (APP_DIR / "modules/admin/templates/sqladmin/base.html").read_text()
+    assert "/static/js/theme.js" in template
+    paths = re.findall(r'"(/static/vendor/[^"?]+)"', template)
+    assert paths
+    for path in paths:
+        assert web_client.get(path).status_code == 200, path
+    for font in (
+        "tabler-icons.woff2",
+        "fa-brands-400.woff2",
+        "fa-regular-400.woff2",
+        "fa-solid-900.woff2",
+        "fa-v4compatibility.woff2",
+    ):
+        assert web_client.get(f"/static/vendor/webfonts/{font}").status_code == 200
 
 
 def test_dashboard_redirects_anonymous_users(web_client: TestClient) -> None:
