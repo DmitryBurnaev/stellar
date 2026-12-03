@@ -2,21 +2,30 @@
 
 import logging
 from typing import Annotated, Any, NamedTuple, TypeAlias
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode
 
 from fastapi import APIRouter, Depends, Request
 from fastapi import HTTPException
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from starlette.responses import HTMLResponse, RedirectResponse
 from starlette.templating import Jinja2Templates
 
 from src.constants import APP_DIR
-from src.db.models import User, Server, ServerDomain, ServerGroup, ServerCheck, FavoriteComponent
+from src.db.models import (
+    User,
+    Server,
+    ServerDomain,
+    ServerGroup,
+    ServerCheck,
+    FavoriteComponent,
+    Provider,
+    ProviderSyncRun,
+)
 from src.db import session as db_session
-from src.modules.server_checks import collect_server
-from src.modules.ssh import SSHError
-from src.utils import format_moscow_datetime, utcnow
+from src.modules import tasks
+from src.utils import format_moscow_datetime
 from src.modules.web.auth import (
     authenticate_web_user,
     login_web_user,
@@ -39,6 +48,10 @@ checks_router = APIRouter(
 )
 favorites_router = APIRouter(
     dependencies=[Depends(inventory_access), Depends(WebAccess(Permission.INVENTORY_ADMIN))],
+    include_in_schema=False,
+)
+provider_sync_router = APIRouter(
+    dependencies=[Depends(inventory_access), Depends(WebAccess(Permission.PROVIDER_SYNC))],
     include_in_schema=False,
 )
 DashboardUser: TypeAlias = Annotated[User, Depends(dashboard_access)]
@@ -65,6 +78,9 @@ def port_ranges(ports: list[int]) -> list[str]:
 
 
 templates.env.filters["port_ranges"] = port_ranges
+templates.env.filters["combine_provider_overrides"] = lambda data, overrides: data | (
+    overrides or {}
+)
 
 
 def latest_port_result() -> Any:
@@ -262,14 +278,22 @@ async def server_list(
         )
     latest_status = (
         sa.select(ServerCheck.status)
-        .where(ServerCheck.server_id == Server.id, ServerCheck.kind == "ssh")
+        .where(
+            ServerCheck.server_id == Server.id,
+            ServerCheck.kind == "ssh",
+            ServerCheck.status.not_in(tasks.PENDING),
+        )
         .order_by(ServerCheck.id.desc())
         .limit(1)
         .scalar_subquery()
     )
     latest_checked_at = (
         sa.select(ServerCheck.finished_at)
-        .where(ServerCheck.server_id == Server.id, ServerCheck.kind == "ssh")
+        .where(
+            ServerCheck.server_id == Server.id,
+            ServerCheck.kind == "ssh",
+            ServerCheck.status.not_in(tasks.PENDING),
+        )
         .order_by(ServerCheck.id.desc())
         .limit(1)
         .scalar_subquery()
@@ -290,6 +314,11 @@ async def server_list(
         ).all()
         servers = [(row[0], row[1], row[2], open_port_count(row[3])) for row in rows]
         groups = (await session.scalars(sa.select(ServerGroup).order_by(ServerGroup.name))).all()
+        providers = (
+            await provider_sync_rows(session)
+            if has_permission(user, Permission.PROVIDER_SYNC)
+            else []
+        )
     return render_template(
         request,
         "servers.html",
@@ -303,8 +332,58 @@ async def server_list(
             "group": group,
             "availability": availability,
             "port_warning_threshold": request.app.settings.open_ports_warning_threshold,
+            "sync_providers": providers,
+            "pending_statuses": tasks.PENDING,
         },
     )
+
+
+@provider_sync_router.post("/providers/{provider_id}/sync")
+async def sync_provider(request: Request, provider_id: int) -> RedirectResponse:
+    form = await request.form()
+    try:
+        await tasks.enqueue_provider_sync(provider_id)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    query = urlencode(parse_qsl(str(form.get("return_query", "")), keep_blank_values=True))
+    return RedirectResponse(f"/servers?{query}" if query else "/servers", status_code=303)
+
+
+async def provider_sync_rows(
+    session: AsyncSession,
+) -> list[tuple[int, str, ProviderSyncRun | None]]:
+    latest = (
+        sa.select(ProviderSyncRun.id)
+        .where(ProviderSyncRun.provider_id == Provider.id)
+        .order_by(ProviderSyncRun.id.desc())
+        .limit(1)
+        .correlate(Provider)
+        .scalar_subquery()
+    )
+    rows = (
+        await session.execute(
+            sa.select(Provider.id, Provider.name, ProviderSyncRun)
+            .outerjoin(ProviderSyncRun, ProviderSyncRun.id == latest)
+            .where(Provider.provider_type.in_(tasks.SUPPORTED_PROVIDERS))
+            .order_by(Provider.name)
+        )
+    ).all()
+    for _, _, run in rows:
+        if run is not None:
+            tasks.refresh_status(run)
+    return [(provider_id, name, run) for provider_id, name, run in rows]
+
+
+@provider_sync_router.get("/providers/sync/status")
+async def provider_sync_status() -> dict[int, dict[str, Any]]:
+    async with db_session.get_session_factory()() as session:
+        return {
+            provider_id: {"id": run.id, "status": run.status}
+            for provider_id, _, run in await provider_sync_rows(session)
+            if run is not None
+        }
 
 
 @inventory_router.get("/servers/{server_id}", response_class=HTMLResponse)
@@ -334,6 +413,8 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
         ).all()
     if server is None:
         raise HTTPException(status_code=404, detail="Server not found")
+    for check in checks:
+        tasks.refresh_status(check)
     sections: dict[str, Any] = {}
     section_dates: dict[str, Any] = {}
     for check in checks:
@@ -378,15 +459,7 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
 
 @inventory_router.get("/servers/{server_id}/ports/status")
 async def port_scan_status(server_id: int) -> dict[str, Any]:
-    async with db_session.get_session_factory()() as session:
-        check = await session.scalar(
-            sa.select(ServerCheck)
-            .where(ServerCheck.server_id == server_id, ServerCheck.kind == "ports")
-            .order_by(ServerCheck.id.desc())
-            .limit(1)
-        )
-    if check is None:
-        raise HTTPException(status_code=404, detail="Scan not found")
+    check = await latest_server_check(server_id, "ports")
     result = check.result or {}
     return {
         "status": check.status,
@@ -398,36 +471,29 @@ async def port_scan_status(server_id: int) -> dict[str, Any]:
     }
 
 
+@inventory_router.get("/servers/{server_id}/check/status")
+async def ssh_check_status(server_id: int) -> dict[str, str]:
+    check = await latest_server_check(server_id, "ssh")
+    return {"status": check.status}
+
+
+async def latest_server_check(server_id: int, kind: str) -> ServerCheck:
+    async with db_session.get_session_factory()() as session:
+        check = await session.scalar(
+            sa.select(ServerCheck)
+            .where(ServerCheck.server_id == server_id, ServerCheck.kind == kind)
+            .order_by(ServerCheck.id.desc())
+            .limit(1)
+        )
+        if check is None:
+            raise HTTPException(status_code=404, detail="Check not found")
+        tasks.refresh_status(check)
+        return check
+
+
 @checks_router.post("/servers/{server_id}/check")
 async def check_server(request: Request, server_id: int) -> RedirectResponse:
-    form = await request.form()
-    async with db_session.get_session_factory()() as session:
-        async with session.begin():
-            server = await session.scalar(
-                sa.select(Server).where(Server.id == server_id).with_for_update(of=Server)
-            )
-            if server is None:
-                raise HTTPException(status_code=404, detail="Server not found")
-            attempt = ServerCheck(
-                server_id=server_id, kind="ssh", status="failed", started_at=utcnow()
-            )
-            try:
-                result = await collect_server(server.ssh_alias, request.app.settings)
-                attempt.result = result
-                attempt.status = "partial" if result["errors"] else "succeeded"
-            except (SSHError, OSError, TimeoutError, ValueError) as exc:
-                if isinstance(exc, (SSHError, ValueError)):
-                    attempt.error = str(exc)
-                elif isinstance(exc, TimeoutError):
-                    attempt.error = "SSH check timed out"
-                else:
-                    attempt.error = "SSH program or configuration could not be accessed"
-                logging.getLogger(__name__).warning(
-                    "Server SSH check failed: server_id=%s reason=%s", server_id, attempt.error
-                )
-            attempt.finished_at = utcnow()
-            session.add(attempt)
-    return detail_redirect(server_id, str(form.get("return_query", "")))
+    return await queue_check(request, server_id, "ssh")
 
 
 @favorites_router.post("/servers/{server_id}/favorites")
@@ -480,38 +546,17 @@ async def set_favorite(request: Request, server_id: int) -> RedirectResponse:
 
 @checks_router.post("/servers/{server_id}/ports")
 async def check_ports(request: Request, server_id: int) -> RedirectResponse:
+    return await queue_check(request, server_id, "ports")
+
+
+async def queue_check(request: Request, server_id: int, kind: str) -> RedirectResponse:
     form = await request.form()
-    async with db_session.get_session_factory()() as session:
-        async with session.begin():
-            server = await session.scalar(
-                sa.select(Server).where(Server.id == server_id).with_for_update(of=Server)
-            )
-            if server is None:
-                raise HTTPException(status_code=404, detail="Server not found")
-            attempt = await session.scalar(
-                sa.select(ServerCheck)
-                .where(
-                    ServerCheck.server_id == server_id,
-                    ServerCheck.kind == "ports",
-                    ServerCheck.status.in_(["submitting", "queued", "running"]),
-                )
-                .order_by(ServerCheck.id.desc())
-                .limit(1)
-            )
-            if attempt is None:
-                attempt = ServerCheck(
-                    server_id=server_id,
-                    kind="ports",
-                    status="queued",
-                    started_at=utcnow(),
-                    result={
-                        "address": server.scan_address or server.ip_address,
-                        "source": "local",
-                        "checked": 0,
-                        "total": 65535,
-                    },
-                )
-                session.add(attempt)
+    try:
+        await tasks.enqueue_server_check(server_id, kind)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     return detail_redirect(server_id, str(form.get("return_query", "")))
 
 
@@ -525,3 +570,4 @@ router.include_router(dashboard_router)
 router.include_router(inventory_router)
 router.include_router(checks_router)
 router.include_router(favorites_router)
+router.include_router(provider_sync_router)

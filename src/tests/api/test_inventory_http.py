@@ -3,21 +3,174 @@
 import os
 import asyncio
 from collections.abc import AsyncGenerator
+from datetime import timedelta
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import httpx
 import pytest
 import sqlalchemy as sa
+from cryptography.fernet import Fernet
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.application import StellarAPP
 from src.db import session as db_session
-from src.db.models import BaseModel, FavoriteComponent, Provider, Server, ServerCheck, User
-from src.modules.web import auth, views
+from src.db.models import (
+    BaseModel,
+    FavoriteComponent,
+    Provider,
+    ProviderSyncRun,
+    Server,
+    ServerCheck,
+    User,
+)
+from src.modules.web import auth
 from src.modules.ssh import SSHError
-from src.modules import port_scanner
+from src.modules import tasks
+from src.modules.providers import ProviderServer, apply_snapshot, encrypt_token
+from src.settings import get_task_settings
 from src.settings.db import get_db_settings
+from src.utils import utcnow
+
+
+@pytest.fixture
+def publish_check(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    publish = AsyncMock()
+    monkeypatch.setattr(tasks.run_server_check, "kiq", publish)
+    return publish
+
+
+@pytest.fixture
+def publish_sync(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    publish = AsyncMock()
+    monkeypatch.setattr(tasks.run_provider_sync, "kiq", publish)
+    return publish
+
+
+@pytest.mark.postgresql
+async def test_provider_import_handles_manual_matches_conflicts_and_missing_ip(
+    inventory_database: async_sessionmaker,
+) -> None:
+    async with inventory_database() as session:
+        manual = Provider(name="manual", provider_type="manual")
+        target = Provider(name="target", provider_type="digitalocean")
+        other = Provider(name="other", provider_type="selectel_vds")
+        existing = Server(ip_address="192.0.2.1", ssh_alias="keep-me", provider=manual)
+        linked = Server(
+            ip_address="192.0.2.2", ssh_alias="other", provider=other, external_id="original"
+        )
+        session.add_all([target, existing, linked])
+        await session.flush()
+        result = await apply_snapshot(
+            session,
+            target,
+            [
+                ProviderServer("1", "imported", "active", "192.0.2.1", (), {}),
+                ProviderServer("2", "conflict", "active", "192.0.2.2", (), {}),
+                ProviderServer("3", "no-address", "active", None, (), {}),
+            ],
+        )
+        await session.commit()
+        assert result == (2, 1)
+        assert existing.provider_id == target.id and existing.ssh_alias == "keep-me"
+        assert existing.external_id == "1" and linked.external_id == "original"
+        assert await session.scalar(sa.select(sa.func.count()).select_from(Server)) == 3
+        without_ip = await session.scalar(sa.select(Server).where(Server.external_id == "3"))
+        assert without_ip is not None and without_ip.ip_address is None
+
+
+@pytest.mark.postgresql
+async def test_provider_sync_links_by_ip_preserves_overrides_and_enforces_permission(
+    inventory_database: async_sessionmaker,
+    test_app: StellarAPP,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    publish_sync: AsyncMock,
+) -> None:
+    key = Fernet.generate_key().decode()
+    test_app.settings.provider_encryption_key = SecretStr(key)
+    async with inventory_database() as session:
+        provider = Provider(
+            name="VDS",
+            provider_type="selectel_vds",
+            encrypted_token=encrypt_token("test-token", key),
+        )
+        server = Server(ip_address="192.0.2.77", ssh_alias="my-alias", provider=provider)
+        session.add(server)
+        await session.commit()
+        provider_id, server_id = provider.id, server.id
+    user = User(
+        username="operator",
+        password="unused",
+        is_active=True,
+        is_admin=False,
+        can_view_inventory=True,
+    )
+    monkeypatch.setattr(auth, "get_current_web_user", AsyncMock(return_value=user))
+    fetch = AsyncMock(
+        return_value=[
+            ProviderServer("42", "remote", "started", "192.0.2.77", ("prod",), {"region": "test"})
+        ]
+    )
+    monkeypatch.setattr(tasks, "fetch_servers", fetch)
+    monkeypatch.setattr(tasks, "get_app_settings", lambda: test_app.settings)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=test_app),
+        base_url="https://testserver",
+        headers={"Origin": "https://testserver"},
+    ) as client:
+        assert (await client.post(f"/providers/{provider_id}/sync")).status_code == 403
+        assert (await client.get("/providers/sync/status")).status_code == 403
+        assert "Sync VDS" not in (await client.get("/servers")).text
+        user.can_sync_providers = True
+        assert "Sync VDS" in (await client.get("/servers")).text
+        assert (await client.post(f"/providers/{provider_id}/sync")).status_code == 303
+        assert (await client.post(f"/providers/{provider_id}/sync")).status_code == 303
+        publish_sync.assert_awaited_once()
+        run_id = publish_sync.await_args_list[-1].args[0]
+        assert (await client.get("/providers/sync/status")).json() == {
+            str(provider_id): {"id": run_id, "status": "queued"}
+        }
+        assert "Queued" in (await client.get("/servers")).text
+        fetch.assert_not_awaited()
+        await tasks.run_provider_sync(run_id)
+        assert "1 imported or updated" in (await client.get("/servers")).text
+        async with inventory_database() as session:
+            server = await session.get(Server, server_id)
+            assert server is not None and server.external_id == "42"
+            assert server.ssh_alias == "my-alias" and server.provider_data["tags"] == ["prod"]
+            server.provider_name_override = "custom"
+            server.ip_address = "192.0.2.78"
+            await session.commit()
+        fetch.return_value = [ProviderServer("42", "new-name", "stopped", "192.0.2.79", (), {})]
+        assert (await client.post(f"/providers/{provider_id}/sync")).status_code == 303
+        await tasks.run_provider_sync(publish_sync.await_args_list[-1].args[0])
+        async with inventory_database() as session:
+            server = await session.get(Server, server_id)
+            assert server is not None and server.ip_address == "192.0.2.78"
+            assert (
+                server.provider_name_override == "custom"
+                and server.provider_data["name"] == "new-name"
+            )
+        detail = await client.get(f"/servers/{server_id}")
+        assert "custom" in detail.text and "stopped" in detail.text
+        fetch.side_effect = httpx.ConnectError("test-token private diagnostic")
+        assert (await client.post(f"/providers/{provider_id}/sync")).status_code == 303
+        await tasks.run_provider_sync(publish_sync.await_args_list[-1].args[0])
+        assert "Provider synchronization failed" in (await client.get("/servers")).text
+        async with inventory_database() as session:
+            server = await session.get(Server, server_id)
+            assert server is not None and server.provider_data["name"] == "new-name"
+        assert "test-token" not in caplog.text and "private diagnostic" not in caplog.text
+        user.can_sync_providers = False
+        assert (await client.post(f"/providers/{provider_id}/sync")).status_code == 403
+        assert (await client.get("/providers/sync/status")).status_code == 403
+        assert "Sync VDS" not in (await client.get("/servers")).text
+        user.is_admin = True
+        fetch.side_effect = None
+        assert (await client.post(f"/providers/{provider_id}/sync")).status_code == 303
+        assert (await client.get("/providers/sync/status")).status_code == 200
 
 
 @pytest.fixture
@@ -53,6 +206,7 @@ async def test_inventory_permissions_checks_and_favorites(
     test_app: StellarAPP,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    publish_check: AsyncMock,
 ) -> None:
     async with inventory_database() as session:
         provider = Provider(name="Example")
@@ -63,7 +217,7 @@ async def test_inventory_permissions_checks_and_favorites(
     user = User(username="operator", password="unused", is_active=True, is_admin=False)
     monkeypatch.setattr(auth, "get_current_web_user", AsyncMock(return_value=user))
     monkeypatch.setattr(
-        views,
+        tasks,
         "collect_server",
         AsyncMock(
             return_value={
@@ -79,7 +233,7 @@ async def test_inventory_permissions_checks_and_favorites(
         ),
     )
     monkeypatch.setattr(
-        port_scanner,
+        tasks,
         "scan_tcp_ports",
         AsyncMock(
             return_value={
@@ -105,8 +259,17 @@ async def test_inventory_permissions_checks_and_favorites(
         assert (await client.get("/servers?group=&q=192.0.2")).status_code == 200
         assert "192.0.2.1" in (await client.get("/servers?availability=unknown&group=0")).text
         assert (await client.post(f"/servers/{server_id}/check")).status_code == 403
+        assert (await client.post(f"/servers/{server_id}/ports")).status_code == 403
         user.can_run_server_checks = True
         assert (await client.post(f"/servers/{server_id}/check")).status_code == 303
+        assert (await client.get(f"/servers/{server_id}/check/status")).json() == {
+            "status": "queued"
+        }
+        assert "Queued" in (await client.get(f"/servers/{server_id}")).text
+        await tasks.run_server_check(publish_check.await_args_list[-1].args[0])
+        assert (await client.get(f"/servers/{server_id}/check/status")).json() == {
+            "status": "succeeded"
+        }
         assert "192.0.2.1" in (await client.get("/servers?availability=available")).text
         assert (
             await client.post(
@@ -147,7 +310,7 @@ async def test_inventory_permissions_checks_and_favorites(
                 )
                 == 1
             )
-        assert await port_scanner._run_next() is True
+        await tasks.run_server_check(publish_check.await_args_list[-1].args[0])
         assert (await client.get(f"/servers/{server_id}/ports/status")).json()[
             "status"
         ] == "succeeded"
@@ -162,16 +325,17 @@ async def test_inventory_permissions_checks_and_favorites(
         test_app.settings.open_ports_warning_threshold = 2
         assert "Warning: 2 open ports" not in (await client.get("/servers")).text
         monkeypatch.setattr(
-            views, "collect_server", AsyncMock(side_effect=SSHError("SSH connection was refused"))
+            tasks, "collect_server", AsyncMock(side_effect=SSHError("SSH connection was refused"))
         )
         failed = await client.post(
             f"/servers/{server_id}/check", data={"return_query": "q=curl&group=0"}
         )
         assert "return_query=q%3Dcurl%26group%3D0" in failed.headers["location"]
+        await tasks.run_server_check(publish_check.await_args_list[-1].args[0])
         detail = await client.get(f"/servers/{server_id}")
         assert "SSH connection was refused" in detail.text and "curl" in detail.text
         monkeypatch.setattr(
-            port_scanner,
+            tasks,
             "scan_tcp_ports",
             AsyncMock(
                 return_value={
@@ -185,21 +349,23 @@ async def test_inventory_permissions_checks_and_favorites(
             ),
         )
         assert (await client.post(f"/servers/{server_id}/ports")).status_code == 303
-        assert await port_scanner._run_next() is True
+        await tasks.run_server_check(publish_check.await_args_list[-1].args[0])
         assert "No TCP connections succeeded" in (await client.get(f"/servers/{server_id}")).text
         monkeypatch.setattr(
-            port_scanner, "scan_tcp_ports", AsyncMock(side_effect=OSError("private diagnostic"))
+            tasks, "scan_tcp_ports", AsyncMock(side_effect=OSError("private diagnostic"))
         )
         assert (await client.post(f"/servers/{server_id}/ports")).status_code == 303
-        assert await port_scanner._run_next() is True
+        await tasks.run_server_check(publish_check.await_args_list[-1].args[0])
         detail = await client.get(f"/servers/{server_id}")
         assert "TCP scan failed" in detail.text and "No TCP connections succeeded" in detail.text
         assert "private diagnostic" not in caplog.text and "private diagnostic" not in detail.text
         user.can_view_inventory = False
         assert (await client.get(f"/servers/{server_id}")).status_code == 403
         assert (await client.get(f"/servers/{server_id}/ports/status")).status_code == 403
+        assert (await client.get(f"/servers/{server_id}/check/status")).status_code == 403
         user.is_admin = True
         assert (await client.get(f"/servers/{server_id}")).status_code == 200
+        assert (await client.get(f"/servers/{server_id}/check/status")).status_code == 200
     async with inventory_database() as session:
         assert await session.scalar(sa.select(sa.func.count()).select_from(FavoriteComponent)) == 1
         checks = (await session.scalars(sa.select(ServerCheck).order_by(ServerCheck.id))).all()
@@ -214,7 +380,10 @@ async def test_inventory_permissions_checks_and_favorites(
 
 @pytest.mark.postgresql
 async def test_simultaneous_checks_for_one_server_are_serialized(
-    inventory_database: async_sessionmaker, test_app: StellarAPP, monkeypatch: pytest.MonkeyPatch
+    inventory_database: async_sessionmaker,
+    test_app: StellarAPP,
+    monkeypatch: pytest.MonkeyPatch,
+    publish_check: AsyncMock,
 ) -> None:
     async with inventory_database() as session:
         server = Server(ip_address="192.0.2.2", ssh_alias="example", provider=Provider(name="Test"))
@@ -234,7 +403,7 @@ async def test_simultaneous_checks_for_one_server_are_serialized(
         active -= 1
         return {"available": True, "sections": {}, "errors": {}}
 
-    monkeypatch.setattr(views, "collect_server", collect)
+    monkeypatch.setattr(tasks, "collect_server", collect)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=test_app),
         base_url="https://testserver",
@@ -244,81 +413,64 @@ async def test_simultaneous_checks_for_one_server_are_serialized(
             client.post(f"/servers/{server_id}/check"), client.post(f"/servers/{server_id}/check")
         )
     assert [response.status_code for response in responses] == [303, 303]
+    publish_check.assert_awaited_once()
+    check_id = publish_check.await_args_list[-1].args[0]
+    await asyncio.gather(tasks.run_server_check(check_id), tasks.run_server_check(check_id))
     assert maximum == 1
 
 
 @pytest.mark.postgresql
-async def test_port_worker_recovers_and_uses_one_global_worker(
-    inventory_database: async_sessionmaker, monkeypatch: pytest.MonkeyPatch
+async def test_check_expiry_and_redis_failure_allow_retry(
+    inventory_database: async_sessionmaker,
+    publish_check: AsyncMock,
 ) -> None:
-    # Keep the test's advisory lock independent of any running Stellar instance.
-    monkeypatch.setattr(port_scanner, "SCANNER_LOCK", uuid4().int & ((1 << 63) - 1))
+    settings = get_task_settings()
     async with inventory_database() as session:
         server = Server(ip_address="192.0.2.3", ssh_alias="example", provider=Provider(name="Test"))
         session.add(server)
         await session.flush()
-        session.add_all(
-            [
-                ServerCheck(
-                    server_id=server.id,
-                    kind="ports",
-                    status="running",
-                    result={"source": "local", "address": server.ip_address},
+        session.add(
+            ServerCheck(
+                server_id=server.id,
+                kind="ports",
+                status="running",
+                started_at=utcnow()
+                - timedelta(
+                    seconds=settings.execution_timeout_seconds + settings.completion_grace_seconds
                 ),
-                ServerCheck(
-                    server_id=server.id,
-                    kind="ports",
-                    status="queued",
-                    result={"key": "old-external-scan", "address": server.ip_address},
-                ),
-                ServerCheck(
-                    server_id=server.id,
-                    kind="ports",
-                    status="queued",
-                    result={"source": "local", "address": server.ip_address},
-                ),
-                ServerCheck(
-                    server_id=server.id,
-                    kind="ports",
-                    status="queued",
-                    result={"source": "local", "address": "invalid"},
-                ),
-            ]
+            )
         )
         await session.commit()
-    scan = AsyncMock(
-        return_value={
-            "source": "local",
-            "address": "192.0.2.3",
-            "open_tcp_ports": [443],
-            "checked": 65535,
-            "total": 65535,
-            "timed_out": 0,
-        }
-    )
-    monkeypatch.setattr(port_scanner, "scan_tcp_ports", scan)
-    workers = [asyncio.create_task(port_scanner.run_scan_worker()) for _ in range(2)]
-    try:
-        for _ in range(50):
-            async with inventory_database() as session:
-                checks = (
-                    await session.scalars(sa.select(ServerCheck).order_by(ServerCheck.id))
-                ).all()
-                if [check.status for check in checks] == [
-                    "failed",
-                    "failed",
-                    "succeeded",
-                    "failed",
-                ]:
-                    break
-            await asyncio.sleep(0.1)
-        assert [check.status for check in checks] == ["failed", "failed", "succeeded", "failed"]
-        assert checks[0].error == "Scan interrupted by application restart"
-        assert checks[1].error == "The previous external scan was interrupted"
-        assert checks[2].result["open_tcp_ports"] == [443]
-        assert checks[3].error == "The scan address is invalid"
-        assert scan.await_count == 1
-    finally:
-        for worker in workers:
-            worker.cancel()
-        await asyncio.gather(*workers, return_exceptions=True)
+    publish_check.side_effect = OSError("private Redis diagnostic")
+    await tasks.enqueue_server_check(server.id, "ports")
+    publish_check.side_effect = None
+    await tasks.enqueue_server_check(server.id, "ports")
+    async with inventory_database() as session:
+        checks = (await session.scalars(sa.select(ServerCheck).order_by(ServerCheck.id))).all()
+        assert [check.status for check in checks] == ["failed", "failed", "queued"]
+        assert checks[0].error == "The worker did not finish this task in time. Try again."
+        assert checks[1].error == tasks.QUEUE_ERROR
+    assert publish_check.await_count == 2
+
+
+@pytest.mark.postgresql
+async def test_schedule_enqueues_configured_providers_once(
+    inventory_database: async_sessionmaker,
+    publish_sync: AsyncMock,
+) -> None:
+    async with inventory_database() as session:
+        providers = [
+            Provider(name="VDS", provider_type="selectel_vds", encrypted_token="encrypted"),
+            Provider(name="DO", provider_type="digitalocean", encrypted_token="encrypted"),
+            Provider(name="Cloud", provider_type="selectel_cloud", encrypted_token="encrypted"),
+            Provider(name="No credentials", provider_type="digitalocean"),
+        ]
+        session.add_all(providers)
+        await session.commit()
+    await tasks.schedule_provider_sync()
+    await tasks.schedule_provider_sync()
+    assert publish_sync.await_count == 2
+    async with inventory_database() as session:
+        runs = (await session.scalars(sa.select(ProviderSyncRun))).all()
+        assert {run.provider_id for run in runs} == {provider.id for provider in providers[:2]}
+        assert {run.status for run in runs} == {"queued"}

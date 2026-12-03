@@ -1,12 +1,14 @@
 import os
+from pathlib import Path
 from typing import Any, Callable, cast
 from unittest.mock import patch
 
 import pytest
 from pydantic import SecretStr
 
-from src.settings import AppSettings, get_app_settings
+from src.settings import AppSettings, get_app_settings, get_task_settings
 from src.settings.log import JSON_LOG_FORMAT, LOG_LEVELS_PATTERN, LogSettings
+from src.settings.tasks import TaskSettings
 
 MINIMAL_ENV_VARS = {
     "APP_SECRET_KEY": "test-key",
@@ -150,3 +152,27 @@ class TestGetSettings:
         settings1 = get_app_settings()
         settings2 = get_app_settings()
         assert settings1 is settings2  # Same object due to caching
+
+
+def test_task_settings_read_dotenv_and_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dotenv = tmp_path / ".env"
+    dotenv.write_text(
+        "REDIS_URL=redis://example.test:6379/2\n"
+        'PROVIDER_SYNC_CRON="0 */6 * * *"\n'
+        "TASKIQ_DISPATCH_TIMEOUT_SECONDS=3\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setitem(TaskSettings.model_config, "env_file", dotenv)
+    monkeypatch.setenv("TASKIQ_QUEUE_NAME", "test:tasks")
+    monkeypatch.setenv("TASKIQ_DISPATCH_TIMEOUT_SECONDS", "4")
+    get_task_settings.cache_clear()
+
+    settings = get_task_settings()
+    assert settings.redis_url.get_secret_value() == "redis://example.test:6379/2"
+    assert settings.provider_sync_cron == "0 */6 * * *"
+    assert settings.provider_sync_timezone == "Europe/Moscow"
+    assert settings.queue_name == "test:tasks"
+    assert settings.dispatch_timeout_seconds == 4
+    assert settings is get_task_settings()
