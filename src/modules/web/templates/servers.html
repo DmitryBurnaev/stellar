@@ -1,6 +1,27 @@
 {% extends "base.html" %}
 {% block content %}
 <section class="page-heading"><h1>Servers</h1></section>
+{% if feature_access.can_sync_providers and sync_providers %}
+<section class="card inventory-card" data-provider-sync-list="/providers/sync/status">
+    <h2>Provider synchronization</h2>
+    {% for provider_id, name, run in sync_providers %}
+    <div class="component-row" data-provider-id="{{ provider_id }}" data-run-id="{{ run.id if run else '' }}" data-job-state="{{ run.status if run else '' }}">
+        <div>
+            <strong>{{ name }}</strong>
+            <div class="muted" data-job-status role="status">
+                {% if not run %}Never synchronized{% elif run.status == 'succeeded' %}{{ run.imported }} imported or updated · {{ run.conflicts }} conflicts{% else %}{{ run.status | capitalize }}{% endif %}
+                {% if run and run.status not in pending_statuses %} · {{ (run.finished_at or run.started_at) | moscow_datetime }} МСК{% endif %}
+            </div>
+            {% if run and run.error %}<p class="form-alert" data-job-error>{{ run.error }}</p>{% endif %}
+        </div>
+        <form method="post" action="/providers/{{ provider_id }}/sync" data-job-form>
+            <input type="hidden" name="return_query" value="{{ request.url.query }}">
+            <button class="btn btn-outline-primary" type="submit" {% if run and run.status in pending_statuses %}disabled{% endif %}>Sync {{ name }}</button>
+        </form>
+    </div>
+    {% endfor %}
+</section>
+{% endif %}
 <form class="inventory-filters" method="get" action="/servers">
     <label>IP or domain <input class="form-control" name="q" value="{{ q }}" type="search"></label>
     <label>Group <select class="form-select" name="group"><option value="">All groups</option><option value="0" {% if group == '0' %}selected{% endif %}>No group</option>{% for item in groups %}<option value="{{ item.id }}" {% if item.id|string == group %}selected{% endif %}>{{ item.name }}</option>{% endfor %}</select></label>
@@ -9,7 +30,8 @@
 </form>
 <div class="card inventory-list">
 {% for server, status, checked_at, port_count in servers %}
-    <article class="inventory-row{% if port_count is not none and port_count > port_warning_threshold %} has-port-warning{% endif %}"><div><a href="/servers/{{ server.id }}?return_query={{ request.url.query | urlencode }}">{{ server.ssh_alias }}</a><p>{{ server.ip_address }} · {{ server.domains | map(attribute='name') | join(', ') or 'No domains' }}</p>{% if port_count is not none and port_count > port_warning_threshold %}<span class="port-warning">Warning: {{ port_count }} open ports (limit: {{ port_warning_threshold }})</span>{% endif %}</div><div><span>{{ server.provider.name }}</span><p>{{ server.groups | map(attribute='name') | join(', ') or 'No group' }}</p></div><div class="inventory-status">{% if status in ('succeeded', 'partial') %}SSH reachable{% elif status == 'failed' %}Check failed{% else %}Not checked{% endif %}{% if checked_at %}<p>{{ checked_at | moscow_datetime }} МСК</p>{% endif %}</div></article>
+    <article class="inventory-row{% if port_count is not none and port_count > port_warning_threshold %} has-port-warning{% endif %}"><div><a href="/servers/{{ server.id }}?return_query={{ request.url.query | urlencode }}">{{ server.ssh_alias }}</a><p>{{ server.ip_address or 'Not assigned' }} · {{ server.domains | map(attribute='name') | join(', ') or 'No domains' }}</p>{% if port_count is not none and port_count > port_warning_threshold %}<span class="port-warning">Warning: {{ port_count }} open ports (limit: {{ port_warning_threshold }})</span>{% endif %}</div><div><span>{{ server.provider.name }}</span><p>{{ server.groups | map(attribute='name') | join(', ') or 'No group' }}</p></div><div class="inventory-status">{% if status in ('succeeded', 'partial') %}SSH reachable{% elif status == 'failed' %}Check failed{% else %}Not checked{% endif %}{% if checked_at %}<p>{{ checked_at | moscow_datetime }} МСК</p>{% endif %}</div></article>
 {% else %}<p class="inventory-empty">No servers found.</p>{% endfor %}
 </div>
 {% endblock %}
+{% block scripts %}<script src="/static/js/inventory.js?v={{ static_assets_version }}" defer></script>{% endblock %}

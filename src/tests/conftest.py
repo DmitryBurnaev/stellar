@@ -10,10 +10,12 @@ from sqlalchemy.pool import NullPool
 from src.db.session import AsyncDBConnectors
 from src.application import StellarAPP
 from src.main import make_app
+from src.modules import tasks
 from src.modules.auth.tokens import make_api_token
-from src.settings import AppSettings, get_app_settings
+from src.settings import AppSettings, get_app_settings, get_task_settings
 from src.settings.app import AdminSettings, WebSettings
 from src.settings.log import LogSettings
+from src.settings.tasks import TaskSettings
 from src.settings.db import get_db_settings
 from pydantic import SecretStr
 
@@ -42,10 +44,12 @@ def app_settings_test(minimal_env_vars: None) -> AppSettings:
 def minimal_env_vars(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
     """Isolate app settings while preserving the configured test database connection."""
     setting_names: set[str] = set()
-    for settings_class in (AppSettings, AdminSettings, WebSettings, LogSettings):
+    for settings_class in (AppSettings, AdminSettings, WebSettings, LogSettings, TaskSettings):
         monkeypatch.setitem(settings_class.model_config, "env_file", None)
         prefix = settings_class.model_config.get("env_prefix", "")
-        setting_names.update(f"{prefix}{name}".upper() for name in settings_class.model_fields)
+        for name, field in settings_class.model_fields.items():
+            alias = field.validation_alias
+            setting_names.add((alias if isinstance(alias, str) else f"{prefix}{name}").upper())
     for name in list(os.environ):
         if name.upper() in setting_names:
             monkeypatch.delenv(name)
@@ -53,8 +57,13 @@ def minimal_env_vars(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, N
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("DOCKER_IMAGE", raising=False)
     get_app_settings.cache_clear()
-    yield
-    get_app_settings.cache_clear()
+    get_task_settings.cache_clear()
+    monkeypatch.setattr(tasks, "settings", get_task_settings())
+    try:
+        yield
+    finally:
+        get_app_settings.cache_clear()
+        get_task_settings.cache_clear()
 
 
 @pytest.fixture(autouse=True)

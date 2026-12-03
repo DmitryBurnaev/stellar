@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from alembic import command
 from alembic.config import Config
+from cryptography.fernet import Fernet
 import httpx
 import pytest
 import sqlalchemy as sa
@@ -32,6 +33,7 @@ FLAGS = (
     "can_view_inventory",
     "can_manage_inventory",
     "can_run_server_checks",
+    "can_sync_providers",
 )
 ROLES = {
     "none": (),
@@ -216,6 +218,7 @@ def harness(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Harness]:
         "DB_PASSWORD": connection.password or "",
         "DB_NAME": database,
         "APP_SECRET_KEY": secrets.token_urlsafe(48),
+        "PROVIDER_ENCRYPTION_KEY": Fernet.generate_key().decode(),
         "ADMIN_USERNAME": "e2e_bootstrap",
         "ADMIN_PASSWORD": admin_password,
         "LOG_LEVEL": "WARNING",
@@ -358,7 +361,7 @@ def invalid_tokens(harness: Harness) -> dict[str, str | None]:
     response = harness.admin.delete(f"/sadm/token/delete?pks={unknown.token_id}")
     assert response.status_code == 200
     _, expired = harness.issue_token(
-        harness.accounts["superuser"].id, "expired", "2020-01-01 00:00:00"
+        harness.accounts["superuser"].id, "expired", "01 янв 2020 00:00"
     )
     valid = harness.accounts["system"].token
     signature_start = len(valid) - 3 - int(valid[-3:])
@@ -430,7 +433,7 @@ def test_database_schema_and_permission_defaults(harness: Harness) -> None:
     )
     assert {row["column_name"] for row in rows} == set(FLAGS)
     assert all(row["is_nullable"] == "NO" and row["column_default"] == "false" for row in rows)
-    assert harness.metadata["alembic_head"] == "0002"
+    assert harness.metadata["alembic_head"] == "0004"
 
 
 def test_independent_sessions_and_live_browser_permissions(harness: Harness) -> None:
@@ -480,10 +483,40 @@ def test_independent_sessions_and_live_browser_permissions(harness: Harness) -> 
 
 
 def test_inventory_sqladmin_and_browser(harness: Harness) -> None:
-    harness.admin_post("/sadm/provider/create", {"name": "Example", "save": "Save"}, 302)
+    harness.admin_post(
+        "/sadm/provider/create",
+        {
+            "name": "Example",
+            "provider_type": "selectel_vds",
+            "encrypted_token": "test-only-provider-token",
+            "save": "Save",
+        },
+        302,
+    )
     provider_id = harness.query("SELECT id FROM providers WHERE name = :name", name="Example")[0][
         "id"
     ]
+    encrypted = harness.query(
+        "SELECT encrypted_token FROM providers WHERE id = :id", id=provider_id
+    )[0]["encrypted_token"]
+    assert encrypted and "test-only-provider-token" not in encrypted
+    edit = harness.admin.get(f"/sadm/provider/edit/{provider_id}")
+    assert (
+        edit.status_code == 200
+        and encrypted not in edit.text
+        and "test-only-provider-token" not in edit.text
+    )
+    harness.admin_post(
+        f"/sadm/provider/edit/{provider_id}",
+        {"name": "Example", "provider_type": "selectel_vds", "encrypted_token": "", "save": "Save"},
+        302,
+    )
+    assert (
+        harness.query("SELECT encrypted_token FROM providers WHERE id = :id", id=provider_id)[0][
+            "encrypted_token"
+        ]
+        == encrypted
+    )
     harness.admin_post("/sadm/application/create", {"name": "Database", "save": "Save"}, 302)
     app_id = harness.query("SELECT id FROM applications WHERE name = :name", name="Database")[0][
         "id"

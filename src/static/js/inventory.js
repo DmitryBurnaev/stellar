@@ -7,46 +7,74 @@ document.querySelectorAll("[data-component-search]").forEach((input) => {
     });
 });
 
-document.querySelectorAll("[data-scan-form]").forEach((form) => {
+document.querySelectorAll("[data-job-form]").forEach((form) => {
     form.addEventListener("submit", () => {
         const button = form.querySelector("button");
         button.disabled = true;
-        button.textContent = "Starting scan…";
-        button.classList.add("scan-starting");
     });
 });
 
-const pendingScan = document.querySelector("[data-scan-pending]");
-if (pendingScan) {
-    const updateScan = async () => {
+const isPending = (status) => status === "queued" || status === "running";
+const pendingLabel = (status) => status === "running" ? "Running" : "Queued";
+
+function pollJobs(url, update) {
+    const poll = async () => {
         try {
-            const response = await fetch(pendingScan.dataset.scanPending, {cache: "no-store"});
+            const response = await fetch(url, {cache: "no-store"});
             if (response.redirected || response.status === 401 || response.status === 403) return;
             if (!response.ok) throw new Error("Status request failed");
-            const scan = await response.json();
-            if (!["submitting", "queued", "running"].includes(scan.status)) {
+            if (update(await response.json())) {
                 window.location.reload();
                 return;
             }
-            const label = pendingScan.querySelector("[data-scan-status]");
-            label.textContent = scan.status === "running"
-                ? `running · ${scan.checked} / ${scan.total} ports checked`
-                : scan.status;
-            const progress = pendingScan.querySelector("[data-scan-progress]");
-            progress.max = scan.total;
-            progress.value = scan.checked;
-            pendingScan.querySelector("[data-scan-open-count]").textContent = scan.open_tcp_ports.length;
-            const ports = pendingScan.querySelector("[data-scan-open-ports]");
-            ports.replaceChildren(...scan.open_port_ranges.map((port) => {
-                const item = document.createElement("span");
-                item.className = "open-port";
-                item.textContent = port;
-                return item;
-            }));
         } catch {
             // Retry transient network failures on the next poll.
         }
-        window.setTimeout(updateScan, 5000);
+        window.setTimeout(poll, 5000);
     };
-    window.setTimeout(updateScan, 5000);
+    window.setTimeout(poll, 1500);
+}
+
+document.querySelectorAll("[data-job-status-url]").forEach((section) => {
+    pollJobs(section.dataset.jobStatusUrl, (job) => {
+        if (!isPending(job.status)) return true;
+        const label = section.querySelector("[data-job-status]");
+        label.textContent = pendingLabel(job.status);
+        const progress = section.querySelector("[data-scan-progress]");
+        if (progress && job.status === "running") {
+            label.textContent += ` · ${job.checked} / ${job.total} ports checked`;
+            section.querySelector("[data-scan-phase]").textContent = "Scanning TCP ports";
+            progress.max = job.total;
+            progress.value = job.checked;
+            section.querySelector("[data-scan-open-count]").textContent = job.open_tcp_ports.length;
+            const openPorts = document.createDocumentFragment();
+            for (const range of job.open_port_ranges) {
+                const item = document.createElement("span");
+                item.className = "open-port";
+                item.textContent = range;
+                openPorts.append(item);
+            }
+            section.querySelector("[data-scan-open-ports]").replaceChildren(openPorts);
+        }
+        return false;
+    });
+});
+
+const syncList = document.querySelector("[data-provider-sync-list]");
+if (syncList) {
+    const providers = syncList.querySelectorAll("[data-provider-id]");
+    pollJobs(syncList.dataset.providerSyncList, (jobs) => {
+        for (const row of providers) {
+            const job = jobs[row.dataset.providerId];
+            if (!job) continue;
+            if (row.dataset.runId === String(job.id) && row.dataset.jobState === job.status) continue;
+            if (!isPending(job.status)) return true;
+            row.dataset.runId = job.id;
+            row.dataset.jobState = job.status;
+            row.querySelector("[data-job-status]").textContent = pendingLabel(job.status);
+            row.querySelector("[data-job-error]")?.remove();
+            row.querySelector("button").disabled = true;
+        }
+        return false;
+    });
 }

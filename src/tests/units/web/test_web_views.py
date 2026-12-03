@@ -204,7 +204,7 @@ def test_server_check_shows_ssh_setup_guidance() -> None:
     )
     assert 'class="server-check-content"' in rendered
     assert "SSH_CONFIG_FILE" in rendered and "SSH_KNOWN_HOSTS_FILE" in rendered
-    assert "restart Stellar" in rendered
+    assert "restart the worker" in rendered
 
 
 @pytest.mark.parametrize(
@@ -229,6 +229,7 @@ def test_server_list_highlights_only_counts_over_threshold(
         group="",
         availability="",
         q="",
+        feature_access={},
         port_warning_threshold=20,
         navigation=[],
     )

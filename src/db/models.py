@@ -39,6 +39,9 @@ class User(BaseModel):
     can_run_server_checks: Mapped[bool] = mapped_column(
         sa.Boolean, default=False, server_default=sa.false()
     )
+    can_sync_providers: Mapped[bool] = mapped_column(
+        sa.Boolean, default=False, server_default=sa.false()
+    )
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     @classmethod
@@ -130,9 +133,19 @@ server_applications = sa.Table(
 
 class Provider(BaseModel):
     __tablename__ = "providers"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "provider_type IN ('manual', 'selectel_vds', 'selectel_cloud', 'digitalocean')",
+            name="ck_provider_type",
+        ),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(sa.String(128), unique=True)
     description: Mapped[str | None] = mapped_column(sa.Text)
+    provider_type: Mapped[str] = mapped_column(
+        sa.String(32), default="manual", server_default="manual"
+    )
+    encrypted_token: Mapped[str | None] = mapped_column(sa.Text)
 
     def __str__(self) -> str:
         return self.name
@@ -161,14 +174,21 @@ class ServerGroup(BaseModel):
 
 class Server(BaseModel):
     __tablename__ = "servers"
+    __table_args__ = (sa.UniqueConstraint("provider_id", "external_id"),)
     id: Mapped[int] = mapped_column(primary_key=True)
-    ip_address: Mapped[str] = mapped_column(sa.String(45), unique=True)
+    ip_address: Mapped[str | None] = mapped_column(sa.String(45), unique=True)
     scan_address: Mapped[str | None] = mapped_column(sa.String(45))
     ssh_alias: Mapped[str] = mapped_column(sa.String(255))
     provider_id: Mapped[int] = mapped_column(sa.ForeignKey("providers.id", ondelete="RESTRICT"))
     os_name: Mapped[str | None] = mapped_column(sa.String(128))
     os_version: Mapped[str | None] = mapped_column(sa.String(128))
     last_updated_at: Mapped[datetime | None]
+    external_id: Mapped[str | None] = mapped_column(sa.String(128))
+    provider_data: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
+    provider_name_override: Mapped[str | None] = mapped_column(sa.String(255))
+    provider_status_override: Mapped[str | None] = mapped_column(sa.String(128))
+    provider_tags_override: Mapped[str | None] = mapped_column(sa.Text)
+    provider_metadata_override: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
     provider: Mapped[Provider] = relationship(lazy="joined")
     domains: Mapped[list["ServerDomain"]] = relationship(
         back_populates="server", cascade="all, delete-orphan"
@@ -179,7 +199,7 @@ class Server(BaseModel):
     applications: Mapped[list[Application]] = relationship(secondary=server_applications)
 
     def __str__(self) -> str:
-        return self.ip_address
+        return self.ip_address or self.ssh_alias
 
 
 class ServerDomain(BaseModel):
@@ -207,6 +227,22 @@ class ServerCheck(BaseModel):
     started_at: Mapped[datetime] = mapped_column(default=utcnow)
     finished_at: Mapped[datetime | None]
     result: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
+    error: Mapped[str | None] = mapped_column(sa.Text)
+
+
+class ProviderSyncRun(BaseModel):
+    """A queued or completed import from a provider."""
+
+    __tablename__ = "provider_sync_runs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    provider_id: Mapped[int] = mapped_column(
+        sa.ForeignKey("providers.id", ondelete="CASCADE"), index=True
+    )
+    status: Mapped[str] = mapped_column(sa.String(32))
+    started_at: Mapped[datetime] = mapped_column(default=utcnow)
+    finished_at: Mapped[datetime | None]
+    imported: Mapped[int | None]
+    conflicts: Mapped[int | None]
     error: Mapped[str | None] = mapped_column(sa.Text)
 
 

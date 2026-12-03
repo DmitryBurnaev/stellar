@@ -16,14 +16,14 @@ deps: ## Update dependencies
 	$(UV) lock --upgrade
 	$(UV) sync --reinstall
 
-secrets: ## Generate a local configuration file and initial credentials
+secrets: ## Generate local credentials or add a missing provider encryption key
 	$(UV) run --locked python -m src.modules.cli.generate_secrets
 
 run: ## Start Stellar with local Python
 	$(UV) run --locked python -m src.main
 
 run-in-docker: ## Build and start Stellar with Compose
-	docker compose up --build app
+	docker compose up --build app worker scheduler
 
 lint: ## Run Ruff, Black, and mypy
 	$(UV) run --locked ruff check .

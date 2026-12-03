@@ -4,12 +4,14 @@ from typing import Annotated
 from fastapi import Depends
 
 from .app import AppSettings
+from .tasks import get_task_settings
 from .utils import prepare_settings
 
 __all__ = (
     "AppSettings",
     "SettingsDep",
     "get_app_settings",
+    "get_task_settings",
 )
 
 

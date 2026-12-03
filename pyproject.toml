@@ -18,6 +18,10 @@ dependencies = [
     "click==8.5.0",
     "pyjwt==2.15.1",
     "uvloop==0.22.1",
+    "httpx==0.28.1",
+    "cryptography==50.0.2",
+    "taskiq>=0.13.0",
+    "taskiq-redis>=1.2.4",
 ]
 
 [dependency-groups]

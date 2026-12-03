@@ -13,6 +13,7 @@ class Permission(StrEnum):
     INVENTORY = "can_view_inventory"
     INVENTORY_ADMIN = "can_manage_inventory"
     SERVER_CHECKS = "can_run_server_checks"
+    PROVIDER_SYNC = "can_sync_providers"
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,9 @@ PERMISSION_DEFINITIONS: Mapping[Permission, PermissionDefinition] = MappingProxy
         ),
         Permission.SERVER_CHECKS: PermissionDefinition(
             "Server checks", "Run server and external port checks."
+        ),
+        Permission.PROVIDER_SYNC: PermissionDefinition(
+            "Provider sync", "Import server information from configured providers."
         ),
     }
 )
