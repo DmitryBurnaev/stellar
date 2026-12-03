@@ -15,12 +15,14 @@ Docker with Compose v2. Run these commands from the repository root.
 ```sh
 make install
 make secrets
-docker compose up --build -d app
+docker compose up --build -d app worker scheduler
 ```
 
 `make secrets` creates a private `.env` with a generated database password,
-bootstrap admin password, and signing key. Compose waits for PostgreSQL. The app
-container applies the Alembic migrations before starting Uvicorn. The first
+bootstrap admin password, signing key, and provider encryption key. Compose starts
+PostgreSQL and Redis. The app container applies the Alembic migrations before
+starting Uvicorn. The Taskiq worker and scheduler start once the app and Redis
+are healthy. The first
 migration creates the active superuser specified by `ADMIN_USERNAME` and
 `ADMIN_PASSWORD` (the generated username is `admin`).
 
@@ -30,13 +32,24 @@ Each interface has its own session. The local template permits HTTP on loopback.
 For an HTTPS deployment, set `WEB_SESSION_HTTPS_ONLY=true` and configure
 Uvicorn's trusted proxy addresses with `FORWARDED_ALLOW_IPS` if TLS terminates at a proxy.
 
-For a host install, provision an empty PostgreSQL database and set
+For a host install, provision an empty PostgreSQL database and a Redis instance. Set
 `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` to match it.
 The database role needs to be able to create the application tables.
 
 ```sh
 make migrate
 make run
+```
+
+Start Taskiq in separate processes alongside the web app. By default they use
+`redis://127.0.0.1:6379/0`. Set `REDIS_URL` in `.env` to use a different instance.
+The web app, worker, and scheduler share the Taskiq settings in
+`src/settings/tasks.py`. Use the same `TASKIQ_QUEUE_NAME` across all three
+processes if you override it.
+
+```sh
+uv run taskiq worker src.modules.tasks:broker --workers 1 --max-async-tasks 1
+uv run taskiq scheduler src.modules.tasks:scheduler --skip-first-run
 ```
 
 For Compose with an external database, clear `COMPOSE_PROFILES` and supply its
@@ -67,13 +80,36 @@ applications, groups, servers, and server domains in SQLAdmin. Each server uses 
 SSH host alias from the OpenSSH configuration available to Stellar. Users with
 Inventory can view and search servers. Server checks additionally require Server
 checks, and editing favorites requires Manage inventory.
+
+Provider synchronization supports Selectel VDS and DigitalOcean; Selectel Cloud
+is reserved for a future integration. The **Provider sync** permission together
+with **Inventory** is required to synchronize. Configure the provider type and
+API token in SQLAdmin, then use its Sync button on the Servers page. Tokens are
+encrypted using `PROVIDER_ENCRYPTION_KEY`. Run `make secrets` to generate it.
+If `.env` already exists, the command adds the missing key and preserves the
+existing settings. Restart Stellar after adding the key. Keep a backup of the
+key, since changing it makes previously stored tokens unreadable.
+
+Set `PROVIDER_SYNC_CRON="0 */6 * * *"` in `.env` to enqueue a sync for each
+configured provider every six hours, in Moscow time. An empty value disables
+scheduled sync. Recreate the scheduler container after changing the schedule.
+The Servers page shows the current status and last result for each provider.
+
+Synchronization identifies servers by provider and external ID; an unlinked
+server with the same IP is linked automatically. Conflicts with servers already
+linked to a different resource are reported. Manually edited SSH aliases, IPs,
+and provider field overrides remain intact on later syncs. Provider metadata
+overrides are supplied as a JSON object in SQLAdmin. A failed fetch leaves the
+stored inventory unchanged; servers missing from a response are not deleted.
+DigitalOcean requires a token with `droplet:read`; Selectel VDS uses its VDS
+API token. Provider management actions such as backups are not implemented yet.
 Set a separate external scan address for a server behind NAT. Otherwise Stellar
 checks the server's inventory IP address.
 
-Set `SSH_CONFIG_FILE` and `SSH_KNOWN_HOSTS_FILE` to files readable by the Stellar
-process. Configure the SSH user, port, host name, and `IdentityFile` in the SSH
+Set `SSH_CONFIG_FILE` and `SSH_KNOWN_HOSTS_FILE` to files readable by the Taskiq
+worker. Configure the SSH user, port, host name, and `IdentityFile` in the SSH
 configuration. Populate known hosts with verified host keys before checking. For a
-container deployment, mount those files and private keys read-only at the absolute
+container deployment, mount those files and private keys read-only in `worker` at the absolute
 paths used in the configuration and make them readable by the container user.
 Set `SSH_CONNECT_TIMEOUT` and `SSH_COMMAND_TIMEOUT` in seconds if needed.
 
@@ -90,9 +126,10 @@ background from the host on which it runs. It displays open ports grouped into
 consecutive ranges and the scan progress. Servers with more than 20 open ports
 are highlighted based on their last successful scan. Set
 `OPEN_PORTS_WARNING_THRESHOLD` to change this threshold (a non-negative integer).
-Results reflect the
-network path from that host. Scans run one at a time and the application marks an
-interrupted scan as failed after a restart.
+SSH checks, TCP scans and provider syncs share a Redis queue. The worker runs
+one job at a time. The web interface polls PostgreSQL-backed job status and
+displays results when jobs finish. If a worker disappears mid-job, the job is
+shown as failed after its deadline and can be started again.
 
 To exercise the SSH collector against a disposable test host, set
 `STELLAR_TEST_SSH_CONFIG`, `STELLAR_TEST_SSH_KNOWN_HOSTS`,
@@ -136,5 +173,5 @@ Use the versioned image with the PostgreSQL configuration above.
 
 ```sh
 docker pull ghcr.io/dmitryburnaev/stellar:0.1.0
-DOCKER_IMAGE=ghcr.io/dmitryburnaev/stellar:0.1.0 docker compose up --no-build -d app
+DOCKER_IMAGE=ghcr.io/dmitryburnaev/stellar:0.1.0 docker compose up --no-build -d app worker scheduler
 ```

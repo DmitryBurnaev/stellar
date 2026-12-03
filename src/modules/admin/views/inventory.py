@@ -4,19 +4,53 @@ from ipaddress import ip_address
 from typing import Any
 
 from starlette.requests import Request
+from wtforms import PasswordField, SelectField
 from wtforms.validators import IPAddress, Optional, Regexp
 
 from src.db.models import Application, Provider, Server, ServerDomain, ServerGroup
 from src.modules.admin.views.base import BaseModelView
 from src.modules.admin.fields import MoscowDateTimeField
 from src.modules.auth.permissions import Permission
+from src.modules.providers import ProviderType, encrypt_token
 
 
 class ProviderAdminView(BaseModelView, model=Provider):
     required_permission = Permission.INVENTORY_ADMIN
     icon = "fa-solid fa-cloud"
-    column_list = (Provider.id, Provider.name, Provider.description)
-    form_columns = (Provider.name, Provider.description)
+    column_list = (Provider.id, Provider.name, Provider.provider_type, Provider.description)
+    column_details_exclude_list = (Provider.encrypted_token,)
+    form_columns = (
+        Provider.name,
+        Provider.description,
+        Provider.provider_type,
+        Provider.encrypted_token,
+    )
+    form_overrides = {"provider_type": SelectField, "encrypted_token": PasswordField}
+    form_args = {
+        "provider_type": {
+            "choices": [(kind.value, kind.name.replace("_", " ").title()) for kind in ProviderType]
+        },
+        "encrypted_token": {
+            "label": "API token (leave empty to keep current token)",
+            "validators": [Optional()],
+        },
+    }
+
+    async def on_model_change(
+        self, data: dict[str, Any], model: Any, is_created: bool, request: Request
+    ) -> None:
+        provider_type = ProviderType(data["provider_type"])
+        token = data.pop("encrypted_token", None)
+        if not is_created and provider_type != model.provider_type and not token:
+            data["encrypted_token"] = None
+        if token:
+            key = request.app.state.settings.provider_encryption_key
+            if key is None:
+                raise ValueError("Set PROVIDER_ENCRYPTION_KEY before saving a provider token")
+            try:
+                data["encrypted_token"] = encrypt_token(token, key.get_secret_value())
+            except ValueError as exc:
+                raise ValueError("PROVIDER_ENCRYPTION_KEY is invalid") from exc
 
 
 class ApplicationAdminView(BaseModelView, model=Application):
@@ -45,7 +79,7 @@ class ServerAdminView(BaseModelView, model=Server):
         Server.last_updated_at: "Last manual update (МСК)",
     }
     form_args = {
-        "ip_address": {"validators": [IPAddress(ipv4=True, ipv6=True)]},
+        "ip_address": {"validators": [Optional(), IPAddress(ipv4=True, ipv6=True)]},
         "scan_address": {"validators": [Optional(), IPAddress(ipv4=True, ipv6=True)]},
         "ssh_alias": {"validators": [Regexp(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$")]},
         "last_updated_at": {"render_kw": {"placeholder": "21 фев 2026 10:21"}},
@@ -60,6 +94,10 @@ class ServerAdminView(BaseModelView, model=Server):
         Server.os_name,
         Server.os_version,
         Server.last_updated_at,
+        Server.provider_name_override,
+        Server.provider_status_override,
+        Server.provider_tags_override,
+        Server.provider_metadata_override,
         Server.groups,
         Server.applications,
     )
@@ -67,7 +105,10 @@ class ServerAdminView(BaseModelView, model=Server):
     async def on_model_change(
         self, data: dict[str, Any], model: Any, is_created: bool, request: Request
     ) -> None:
-        data["ip_address"] = str(ip_address(data["ip_address"]))
+        overrides = data.get("provider_metadata_override")
+        if overrides is not None and not isinstance(overrides, dict):
+            raise ValueError("Provider metadata override must be a JSON object")
+        data["ip_address"] = str(ip_address(data["ip_address"])) if data.get("ip_address") else None
         model.ip_address = data["ip_address"]
         if data.get("scan_address"):
             data["scan_address"] = str(ip_address(data["scan_address"]))

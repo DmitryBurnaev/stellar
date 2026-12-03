@@ -8,25 +8,69 @@ x-postgres: &postgres
     timeout: 3s
     retries: 20
 
+x-stellar: &stellar
+  image: ${DOCKER_IMAGE:-stellar:local}
+  env_file:
+    - path: .env
+      required: false
+
+x-background: &background
+  <<: *stellar
+  pull_policy: never
+  restart: unless-stopped
+  healthcheck:
+    disable: true
+  depends_on:
+    app:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+x-stellar-environment: &stellar-environment
+  DB_HOST: ${DB_HOST:-db}
+  REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+
 services:
   app:
-    image: ${DOCKER_IMAGE:-stellar:local}
+    <<: *stellar
     build:
       context: .
       target: service
     ports:
       - "127.0.0.1:${APP_PORT:-8003}:${APP_PORT:-8003}"
-    env_file:
-      - path: .env
-        required: false
     environment:
+      <<: *stellar-environment
       APP_PORT: ${APP_PORT:-8003}
-      DB_HOST: ${DB_HOST:-db}
       DOCKER_IMAGE: ${DOCKER_IMAGE:-stellar:local}
     depends_on:
       db:
         condition: service_healthy
         required: false
+
+  worker:
+    <<: *background
+    environment:
+      <<: *stellar-environment
+      APP_SERVICE: worker
+
+  scheduler:
+    <<: *background
+    environment:
+      <<: *stellar-environment
+      APP_SERVICE: scheduler
+      PROVIDER_SYNC_CRON: ${PROVIDER_SYNC_CRON:-}
+
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    restart: unless-stopped
+    volumes:
+      - redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
 
   db:
     <<: *postgres
@@ -71,3 +115,4 @@ services:
 
 volumes:
   postgres:
+  redis:

@@ -8,6 +8,12 @@ case "${APP_SERVICE:-app}" in
         alembic upgrade head
         exec uvicorn --factory src.main:make_app --host 0.0.0.0 --port "${APP_PORT:-8000}" --loop uvloop
         ;;
+    worker)
+        exec taskiq worker src.modules.tasks:broker --workers 1 --max-async-tasks 1
+        ;;
+    scheduler)
+        exec taskiq scheduler src.modules.tasks:scheduler --skip-first-run
+        ;;
     test)
         alembic upgrade head
         exec pytest -o cache_dir=/tmp/stellar-pytest

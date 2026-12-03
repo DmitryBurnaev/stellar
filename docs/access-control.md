@@ -10,10 +10,14 @@ feature flag and drives the user form in SQLAdmin.
 | `INVENTORY` | `can_view_inventory` | View server inventory |
 | `INVENTORY_ADMIN` | `can_manage_inventory` | Manage inventory in SQLAdmin and favorites |
 | `SERVER_CHECKS` | `can_run_server_checks` | Run server and external port checks |
+| `PROVIDER_SYNC` | `can_sync_providers` | Import server information from configured providers |
 
 Inventory SQLAdmin views require both `ADMIN_PANEL` and `INVENTORY_ADMIN`.
-Browser server checks require both `INVENTORY` and `SERVER_CHECKS`, and favorite
-changes require both `INVENTORY` and `INVENTORY_ADMIN`.
+Queuing SSH checks and TCP scans requires both `INVENTORY` and `SERVER_CHECKS`.
+Reading their status and results requires `INVENTORY`. Starting provider syncs
+and reading their status in the browser requires both `INVENTORY` and
+`PROVIDER_SYNC`. The scheduler runs against configured provider accounts.
+Favorite changes require both `INVENTORY` and `INVENTORY_ADMIN`.
 
 An active superuser (`is_admin`) has every permission. Other active users need
 each explicit grant. The admin grant permits its holder to manage users and

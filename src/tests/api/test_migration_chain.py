@@ -32,7 +32,25 @@ async def test_permission_schema_at_migration_head() -> None:
                 "INSERT INTO users (username, password, created_at) VALUES ('legacy-user', 'unused', NOW())"
             )
         )
+        command.upgrade(config, "0003")
+        connection.execute(sa.text("INSERT INTO providers (name) VALUES ('legacy-provider')"))
+        connection.execute(
+            sa.text(
+                "INSERT INTO servers (ssh_alias, provider_id) "
+                "SELECT 'legacy-server', id FROM providers WHERE name = 'legacy-provider'"
+            )
+        )
+        connection.execute(
+            sa.text(
+                "INSERT INTO server_checks (server_id, kind, status, started_at) "
+                "SELECT id, 'ports', 'running', NOW() FROM servers WHERE ssh_alias = 'legacy-server'"
+            )
+        )
         command.upgrade(config, "head")
+        status, finished_at = connection.execute(
+            sa.text("SELECT status, finished_at FROM server_checks")
+        ).one()
+        assert status == "failed" and finished_at is not None
         columns = {column["name"]: column for column in sa.inspect(connection).get_columns("users")}
         permission_names = {permission.value for permission in Permission}
         assert {name for name in columns if name.startswith("can_")} == permission_names
@@ -45,10 +63,10 @@ async def test_permission_schema_at_migration_head() -> None:
             assert columns[name]["default"] == "false"
         row = connection.execute(
             sa.text(
-                "SELECT can_view_inventory, can_manage_inventory, can_run_server_checks FROM users WHERE username = 'legacy-user'"
+                "SELECT can_view_inventory, can_manage_inventory, can_run_server_checks, can_sync_providers FROM users WHERE username = 'legacy-user'"
             )
         ).one()
-        assert tuple(row) == (False, False, False)
+        assert tuple(row) == (False, False, False, False)
         assert {
             "servers",
             "groups",
@@ -59,6 +77,7 @@ async def test_permission_schema_at_migration_head() -> None:
             "server_domains",
             "server_checks",
             "favorite_components",
+            "provider_sync_runs",
         } <= set(sa.inspect(connection).get_table_names())
 
     try:
