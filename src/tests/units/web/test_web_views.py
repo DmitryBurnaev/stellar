@@ -11,6 +11,7 @@ from starlette.testclient import TestClient
 from src.application import StellarAPP
 from src.constants import APP_DIR
 from src.db.models import Provider, Server, ServerCheck
+from src.modules.port_scanner import SCANNER
 from src.modules.web import views
 from src.tests.mocks import MockUser
 
@@ -144,19 +145,33 @@ def test_scan_template_formats_progress_and_completed_results() -> None:
         status="running",
         started_at=now,
         kind="ports",
-        result={"checked": 10, "total": 100, "open_tcp_ports": [22, 443, 444, 445], "timed_out": 3},
+        result={
+            "scanner": SCANNER,
+            "checked": 10,
+            "total": 100,
+            "open_tcp_ports": [22, 443, 444, 445],
+            "timed_out": 3,
+        },
     )
     completed = ServerCheck(
         status="succeeded",
         started_at=now,
         finished_at=now,
         kind="ports",
-        result={"address": "192.0.2.1", "checked": 10, "open_tcp_ports": [22], "timed_out": 2},
+        result={
+            "address": "192.0.2.1",
+            "checked": 10,
+            "open_tcp_ports": [22],
+            "closed": 6,
+            "timed_out": 2,
+            "handshake_only": 1,
+        },
     )
     rendered = views.templates.env.get_template("server_detail.html").render(
         server=server,
         latest_scan=running,
         successful_scan=completed,
+        port_scanner=SCANNER,
         port_warning_threshold=0,
         latest_ssh=None,
         sections={},
@@ -171,8 +186,9 @@ def test_scan_template_formats_progress_and_completed_results() -> None:
     assert "21 фев 2026 10:21 МСК" in rendered
     assert "<h1>example</h1>" in rendered
     assert "<dt>IP address</dt><dd>192.0.2.1</dd>" in rendered
-    assert "Closed:" not in rendered
-    assert "Timed out / filtered:" not in rendered
+    assert "Closed: 6" in rendered
+    assert "Filtered or timed out: 2" in rendered
+    assert "TCP handshake only: 1" in rendered
     assert "Warning: exceeds limit of 0" in rendered
     assert 'class="open-port">22</span>' in rendered
     assert 'class="open-port">443–445</span>' in rendered

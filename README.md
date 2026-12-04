@@ -46,9 +46,11 @@ Start Taskiq in separate processes alongside the web app. By default they use
 The web app, worker, and scheduler share the Taskiq settings in
 `src/settings/tasks.py`. Use the same `TASKIQ_QUEUE_NAME` across all three
 processes if you override it.
+The Redis read timeout is disabled by default so an idle Taskiq worker can wait
+for stream messages. Connection and task dispatch timeouts remain bounded.
 
 ```sh
-uv run taskiq worker src.modules.tasks:broker --workers 1 --max-async-tasks 1
+uv run taskiq worker src.modules.tasks:broker --workers 1 --max-async-tasks 2
 uv run taskiq scheduler src.modules.tasks:scheduler --skip-first-run
 ```
 
@@ -122,12 +124,22 @@ package or image as a favorite in the server detail page. The recorded last manu
 update is entered in SQLAdmin and is separate from a check.
 
 Start a TCP port scan from the server page. Stellar checks ports 1–65535 in the
-background from the host on which it runs. It displays open ports grouped into
-consecutive ranges and the scan progress. Servers with more than 20 open ports
-are highlighted based on their last successful scan. Set
+background from the worker's network. It groups ports that return service data
+into consecutive ranges and reports refused connections, filtered or timed-out
+connections, and handshakes without a reply as counts. Services that need a
+different request or exceed the response timeout can appear as handshake-only.
+The same task checks UDP ports 53, 123, 137, 161, 443, 500, 1194, 1900,
+4500 and 51820. UDP responses, ICMP errors and unanswered probes are classified
+separately. An unanswered probe may be filtered or ignored by an open service.
+Results reflect the worker's network path and do not establish the full firewall policy.
+Run a new scan after upgrading from connect-only scanning.
+Servers with more than 20 confirmed open ports are highlighted based on their
+last successful service scan. Set
 `OPEN_PORTS_WARNING_THRESHOLD` to change this threshold (a non-negative integer).
-SSH checks, TCP scans and provider syncs share a Redis queue. The worker runs
-one job at a time. The web interface polls PostgreSQL-backed job status and
+SSH checks, TCP scans and provider syncs share a Redis queue. The worker can run
+two jobs at once. Each TCP scan runs up to 256 simultaneous probes. Set
+`TASKIQ_PORT_SCAN_CONCURRENCY` to adjust the per-scan limit.
+The web interface polls PostgreSQL-backed job status and
 displays results when jobs finish. If a worker disappears mid-job, the job is
 shown as failed after its deadline and can be started again.
 
