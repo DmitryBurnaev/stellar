@@ -17,6 +17,39 @@ document.querySelectorAll("[data-job-form]").forEach((form) => {
 const isPending = (status) => status === "queued" || status === "running";
 const pendingLabel = (status) => status === "running" ? "Running" : "Queued";
 
+document.querySelectorAll("[data-server-scan]").forEach((row) => {
+    let wasPending = false;
+    const poll = async () => {
+        try {
+            const response = await fetch(row.dataset.serverScan, {cache: "no-store"});
+            if (response.redirected || response.status === 401 || response.status === 403) return;
+            if (response.ok) {
+                const job = await response.json();
+                const pending = isPending(job.status);
+                if (wasPending && !pending) {
+                    window.location.reload();
+                    return;
+                }
+                wasPending = pending;
+                const display = row.querySelector("[data-server-scan-progress]");
+                display.hidden = !pending;
+                if (pending) {
+                    row.querySelector("[data-server-scan-label]").textContent = job.status === "running"
+                        ? `Scanning · ${job.checked} / ${job.total} TCP ports`
+                        : "Scan queued";
+                    const progress = display.querySelector("progress");
+                    progress.max = job.total;
+                    progress.value = job.checked;
+                }
+            }
+        } catch {
+            // Retry on the next poll.
+        }
+        window.setTimeout(poll, 5000);
+    };
+    poll();
+});
+
 function pollJobs(url, update) {
     const poll = async () => {
         try {

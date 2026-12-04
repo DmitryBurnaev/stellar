@@ -25,6 +25,7 @@ from src.db.models import (
 )
 from src.db import session as db_session
 from src.modules import tasks
+from src.modules.port_scanner import SCANNER
 from src.utils import format_moscow_datetime
 from src.modules.web.auth import (
     authenticate_web_user,
@@ -78,19 +79,41 @@ def port_ranges(ports: list[int]) -> list[str]:
 
 
 templates.env.filters["port_ranges"] = port_ranges
+templates.env.globals["port_service"] = lambda port, protocol: {
+    ("tcp", 22): "SSH",
+    ("tcp", 80): "HTTP",
+    ("tcp", 443): "HTTPS",
+    ("tcp", 1022): "SSH",
+    ("tcp", 5432): "PostgreSQL",
+    ("tcp", 6379): "Redis",
+    ("tcp", 8080): "HTTP",
+    ("tcp", 8443): "HTTPS",
+    ("tcp", 9100): "Node exporter",
+    ("udp", 53): "DNS",
+    ("udp", 123): "NTP",
+    ("udp", 137): "NetBIOS",
+    ("udp", 161): "SNMP",
+    ("udp", 443): "QUIC",
+    ("udp", 500): "IKE",
+    ("udp", 1194): "OpenVPN",
+    ("udp", 1900): "SSDP",
+    ("udp", 4500): "IPsec",
+    ("udp", 51820): "WireGuard",
+}.get((protocol, port), "Unknown")
 templates.env.filters["combine_provider_overrides"] = lambda data, overrides: data | (
     overrides or {}
 )
 
 
 def latest_port_result() -> Any:
-    """Latest successful port scan, even if a subsequent attempt failed."""
+    """Latest successful scan that confirmed TCP services."""
     return (
         sa.select(ServerCheck.result)
         .where(
             ServerCheck.server_id == Server.id,
             ServerCheck.kind == "ports",
             ServerCheck.status == "succeeded",
+            ServerCheck.result["scanner"].as_string() == SCANNER,
         )
         .order_by(ServerCheck.id.desc())
         .limit(1)
@@ -432,8 +455,11 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
     missing_favorites = sorted(favorite_keys - present_keys)
     latest_ssh = next((item for item in checks if item.kind == "ssh"), None)
     latest_scan = next((item for item in checks if item.kind == "ports"), None)
+    completed_scans = [
+        item for item in checks if item.kind == "ports" and item.status == "succeeded"
+    ]
     successful_scan = next(
-        (item for item in checks if item.kind == "ports" and item.status == "succeeded"), None
+        (item for item in completed_scans if (item.result or {}).get("scanner") == SCANNER), None
     )
     return render_template(
         request,
@@ -448,6 +474,8 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
             "latest_ssh": latest_ssh,
             "latest_scan": latest_scan,
             "successful_scan": successful_scan,
+            "previous_scan_needs_confirmation": bool(completed_scans and not successful_scan),
+            "port_scanner": SCANNER,
             "port_warning_threshold": request.app.settings.open_ports_warning_threshold,
             "sections": sections,
             "section_dates": section_dates,
@@ -461,12 +489,13 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
 async def port_scan_status(server_id: int) -> dict[str, Any]:
     check = await latest_server_check(server_id, "ports")
     result = check.result or {}
+    open_ports = result.get("open_tcp_ports", []) if result.get("scanner") == SCANNER else []
     return {
         "status": check.status,
         "checked": result.get("checked", 0),
         "total": result.get("total", 65535),
-        "open_tcp_ports": result.get("open_tcp_ports", []),
-        "open_port_ranges": port_ranges(result.get("open_tcp_ports", [])),
+        "open_tcp_ports": open_ports,
+        "open_port_ranges": port_ranges(open_ports),
         "timed_out": result.get("timed_out", 0),
     }
 

@@ -14,7 +14,7 @@ from taskiq_redis import RedisStreamBroker
 from src.db import session as db_session
 from src.db.diagnostics import failure_details
 from src.db.models import Provider, ProviderSyncRun, Server, ServerCheck
-from src.modules.port_scanner import PORTS, scan_tcp_ports
+from src.modules.port_scanner import PORTS, SCANNER, scan_tcp_ports, scan_udp_ports
 from src.modules.providers import ProviderType, apply_snapshot, decrypt_token, fetch_servers
 from src.modules.server_checks import collect_server
 from src.modules.ssh import SSHError
@@ -88,6 +88,7 @@ async def run_server_check(check_id: int) -> None:
             if check is not None and check.status == "running":
                 check.result = {
                     **(check.result or {}),
+                    "scanner": SCANNER,
                     "checked": checked,
                     "total": total,
                     "open_tcp_ports": open_ports,
@@ -98,7 +99,25 @@ async def run_server_check(check_id: int) -> None:
     try:
         async with asyncio.timeout(settings.execution_timeout_seconds):
             if kind == "ports" and isinstance(address, str):
-                result = await scan_tcp_ports(address, progress=progress)
+                tcp: dict[str, Any] | BaseException
+                udp: dict[str, Any] | BaseException
+                tcp, udp = await asyncio.gather(
+                    scan_tcp_ports(address, progress=progress),
+                    scan_udp_ports(address),
+                    return_exceptions=True,
+                )
+                if isinstance(tcp, BaseException):
+                    raise tcp
+                result = tcp
+                if isinstance(udp, BaseException):
+                    logger.warning(
+                        "UDP scan failed: check_id=%s details=%s", check_id, failure_details(udp)
+                    )
+                    result["udp_error"] = (
+                        "UDP scan failed. Check network connectivity and worker logs."
+                    )
+                else:
+                    result["udp"] = udp
             elif kind == "ssh":
                 result = await collect_server(alias, get_app_settings())
                 if result["errors"]:
@@ -153,6 +172,12 @@ async def run_provider_sync(run_id: int) -> None:
                 ProviderType(kind), decrypt_token(encrypted, key.get_secret_value())
             )
             async with db_session.get_session_factory()() as session, session.begin():
+                # Different provider imports can try to claim the same inventory IP.
+                await session.execute(
+                    sa.select(
+                        sa.func.pg_advisory_xact_lock(sa.func.hashtext("stellar:provider-snapshot"))
+                    )
+                )
                 provider = await session.get(Provider, provider_id, with_for_update=True)
                 run = await session.get(ProviderSyncRun, run_id, with_for_update=True)
                 if provider is None or run is None or run.status != "running":

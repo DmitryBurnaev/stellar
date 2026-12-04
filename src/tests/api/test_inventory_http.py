@@ -28,6 +28,7 @@ from src.db.models import (
 from src.modules.web import auth
 from src.modules.ssh import SSHError
 from src.modules import tasks
+from src.modules.port_scanner import SCANNER
 from src.modules.providers import ProviderServer, apply_snapshot, encrypt_token
 from src.settings import get_task_settings
 from src.settings.db import get_db_settings
@@ -212,10 +213,26 @@ async def test_inventory_permissions_checks_and_favorites(
         provider = Provider(name="Example")
         server = Server(ip_address="192.0.2.1", ssh_alias="example", provider=provider)
         session.add(server)
+        await session.flush()
+        session.add(
+            ServerCheck(
+                server_id=server.id,
+                kind="ports",
+                status="succeeded",
+                result={"source": "local", "open_tcp_ports": list(range(1, 100))},
+            )
+        )
         await session.commit()
         server_id = server.id
     user = User(username="operator", password="unused", is_active=True, is_admin=False)
     monkeypatch.setattr(auth, "get_current_web_user", AsyncMock(return_value=user))
+    monkeypatch.setattr(
+        tasks,
+        "scan_udp_ports",
+        AsyncMock(
+            return_value={"open": [53], "closed": [], "filtered": [], "open_or_filtered": [443]}
+        ),
+    )
     monkeypatch.setattr(
         tasks,
         "collect_server",
@@ -238,9 +255,12 @@ async def test_inventory_permissions_checks_and_favorites(
         AsyncMock(
             return_value={
                 "source": "local",
+                "scanner": SCANNER,
                 "address": "192.0.2.1",
                 "open_tcp_ports": [22, 443],
                 "timed_out": 0,
+                "handshake_only": 99,
+                "closed": 65434,
                 "checked": 65535,
                 "total": 65535,
             }
@@ -254,7 +274,14 @@ async def test_inventory_permissions_checks_and_favorites(
     ) as client:
         assert (await client.get("/servers")).status_code == 403
         user.can_view_inventory = True
-        assert "192.0.2.1" in (await client.get("/")).text
+        dashboard = (await client.get("/")).text
+        assert "192.0.2.1" in dashboard and "Warning: 99 open ports" not in dashboard
+        assert 'class="card server-card"' in dashboard
+        assert f'class="stretched-link" href="/servers/{server_id}">example</a>' in dashboard
+        assert "card-status-start bg-warning" not in dashboard
+        assert "Warning: 99 open ports" not in (await client.get("/servers")).text
+        assert "Run a new scan to confirm" in (await client.get(f"/servers/{server_id}")).text
+        assert not (await client.get(f"/servers/{server_id}/ports/status")).json()["open_tcp_ports"]
         assert ">example</a>" in (await client.get("/")).text
         assert (await client.get("/servers?group=&q=192.0.2")).status_code == 200
         assert "192.0.2.1" in (await client.get("/servers?availability=unknown&group=0")).text
@@ -306,21 +333,23 @@ async def test_inventory_permissions_checks_and_favorites(
                 await session.scalar(
                     sa.select(sa.func.count())
                     .select_from(ServerCheck)
-                    .where(ServerCheck.kind == "ports")
+                    .where(ServerCheck.kind == "ports", ServerCheck.status == "queued")
                 )
                 == 1
             )
         await tasks.run_server_check(publish_check.await_args_list[-1].args[0])
-        assert (await client.get(f"/servers/{server_id}/ports/status")).json()[
-            "status"
-        ] == "succeeded"
+        result = (await client.get(f"/servers/{server_id}/ports/status")).json()
+        assert result["status"] == "succeeded" and result["open_tcp_ports"] == [22, 443]
         detail = await client.get(f"/servers/{server_id}")
         assert detail.status_code == 200
         assert "<h1>example</h1>" in detail.text
         assert "Debian" in detail.text and "curl" in detail.text and "443" in detail.text
+        assert "TCP handshake only: 99" in detail.text
+        assert "53/udp" in detail.text and "Open or filtered: 1" in detail.text
         test_app.settings.open_ports_warning_threshold = 1
         assert "Warning: 2 open ports" in (await client.get("/servers")).text
-        assert "Warning: 2 open ports" in (await client.get("/")).text
+        dashboard = (await client.get("/")).text
+        assert "Warning: 2 open ports" in dashboard and "card-status-start bg-warning" in dashboard
         assert "Warning: exceeds limit of 1" in (await client.get(f"/servers/{server_id}")).text
         test_app.settings.open_ports_warning_threshold = 2
         assert "Warning: 2 open ports" not in (await client.get("/servers")).text
@@ -340,9 +369,12 @@ async def test_inventory_permissions_checks_and_favorites(
             AsyncMock(
                 return_value={
                     "source": "local",
+                    "scanner": SCANNER,
                     "address": "192.0.2.1",
                     "open_tcp_ports": [],
                     "timed_out": 5,
+                    "handshake_only": 0,
+                    "closed": 65530,
                     "checked": 65535,
                     "total": 65535,
                 }
@@ -350,14 +382,14 @@ async def test_inventory_permissions_checks_and_favorites(
         )
         assert (await client.post(f"/servers/{server_id}/ports")).status_code == 303
         await tasks.run_server_check(publish_check.await_args_list[-1].args[0])
-        assert "No TCP connections succeeded" in (await client.get(f"/servers/{server_id}")).text
+        assert "No TCP services responded" in (await client.get(f"/servers/{server_id}")).text
         monkeypatch.setattr(
             tasks, "scan_tcp_ports", AsyncMock(side_effect=OSError("private diagnostic"))
         )
         assert (await client.post(f"/servers/{server_id}/ports")).status_code == 303
         await tasks.run_server_check(publish_check.await_args_list[-1].args[0])
         detail = await client.get(f"/servers/{server_id}")
-        assert "TCP scan failed" in detail.text and "No TCP connections succeeded" in detail.text
+        assert "TCP scan failed" in detail.text and "No TCP services responded" in detail.text
         assert "private diagnostic" not in caplog.text and "private diagnostic" not in detail.text
         user.can_view_inventory = False
         assert (await client.get(f"/servers/{server_id}")).status_code == 403
@@ -370,6 +402,7 @@ async def test_inventory_permissions_checks_and_favorites(
         assert await session.scalar(sa.select(sa.func.count()).select_from(FavoriteComponent)) == 1
         checks = (await session.scalars(sa.select(ServerCheck).order_by(ServerCheck.id))).all()
         assert [check.status for check in checks] == [
+            "succeeded",
             "succeeded",
             "succeeded",
             "failed",

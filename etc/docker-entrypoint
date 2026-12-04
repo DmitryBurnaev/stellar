@@ -9,7 +9,7 @@ case "${APP_SERVICE:-app}" in
         exec uvicorn --factory src.main:make_app --host 0.0.0.0 --port "${APP_PORT:-8000}" --loop uvloop
         ;;
     worker)
-        exec taskiq worker src.modules.tasks:broker --workers 1 --max-async-tasks 1
+        exec taskiq worker src.modules.tasks:broker --workers 1 --max-async-tasks 2
         ;;
     scheduler)
         exec taskiq scheduler src.modules.tasks:scheduler --skip-first-run
