@@ -27,12 +27,17 @@ class TaskSettings(BaseSettings):
     idle_timeout_ms: int = Field(default=900_000, gt=0)
     unacknowledged_lock_timeout_seconds: int = Field(default=10, gt=0)
     socket_connect_timeout_seconds: float = Field(default=3, gt=0)
-    socket_timeout_seconds: float = Field(default=5, gt=0)
+    socket_timeout_seconds: float | None = Field(default=None, gt=0)
 
     dispatch_timeout_seconds: float = Field(default=5, gt=0)
     execution_timeout_seconds: float = Field(default=710, gt=0)
     completion_grace_seconds: float = Field(default=10, ge=0)
     queue_timeout_seconds: float = Field(default=7200, gt=0)
+
+    port_scan_concurrency: int = Field(default=256, gt=0)
+    port_scan_connect_timeout_seconds: float = Field(default=0.75, gt=0)
+    port_scan_read_timeout_seconds: float = Field(default=0.5, gt=0)
+    udp_scan_timeout_seconds: float = Field(default=1, gt=0)
 
 
 @lru_cache

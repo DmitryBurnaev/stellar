@@ -176,3 +176,8 @@ def test_task_settings_read_dotenv_and_environment(
     assert settings.queue_name == "test:tasks"
     assert settings.dispatch_timeout_seconds == 4
     assert settings is get_task_settings()
+
+
+def test_task_settings_allow_blocking_redis_reads() -> None:
+    settings = get_task_settings()
+    assert settings.socket_timeout_seconds is None
