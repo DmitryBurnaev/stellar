@@ -10,6 +10,7 @@ from src.application import StellarAPP
 from src.modules.auth.routing import validate_access_policies
 from src.modules.admin.app import make_admin
 from src.modules.web.views import router as web_router
+from src.modules.web.realtime import router as realtime_router
 from src.modules.web.middleware import WebSessionMiddleware
 from src.modules.web.csrf import CSRFProtectionMiddleware
 from src.constants import APP_DIR
@@ -94,6 +95,7 @@ def make_app(settings: AppSettings | None = None) -> StellarAPP:
     logger.info("Setting up routes...")
     app.include_router(system_router, prefix="/api")
     app.include_router(web_router)
+    app.include_router(realtime_router)
     app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
     validate_access_policies(app)
 

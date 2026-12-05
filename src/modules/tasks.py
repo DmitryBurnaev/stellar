@@ -17,7 +17,8 @@ from src.db.models import Provider, ProviderSyncRun, Server, ServerCheck
 from src.modules.port_scanner import PORTS, SCANNER, scan_tcp_ports, scan_udp_ports
 from src.modules.providers import ProviderType, apply_snapshot, decrypt_token, fetch_servers
 from src.modules.server_checks import collect_server
-from src.modules.ssh import SSHError
+from src.modules.ssh import SSHError, resolve_ssh_connection
+from src.modules.web.events import notify_inventory
 from src.settings import get_app_settings, get_task_settings
 from src.utils import utcnow
 
@@ -94,7 +95,9 @@ async def run_server_check(check_id: int) -> None:
                     "open_tcp_ports": open_ports,
                     "timed_out": timed_out,
                 }
+        await notify_inventory()
 
+    await notify_inventory()
     status, error, result = "succeeded", None, None
     try:
         async with asyncio.timeout(settings.execution_timeout_seconds):
@@ -119,7 +122,21 @@ async def run_server_check(check_id: int) -> None:
                 else:
                     result["udp"] = udp
             elif kind == "ssh":
-                result = await collect_server(alias, get_app_settings())
+                app_settings = get_app_settings()
+                if app_settings.ssh_config_file is not None:
+                    try:
+                        connection = await resolve_ssh_connection(
+                            alias, app_settings.ssh_config_file, app_settings.ssh_connect_timeout
+                        )
+                        result = {"ssh_connection": connection}
+                    except (OSError, TimeoutError, SSHError) as exc:
+                        logger.warning(
+                            "SSH configuration lookup failed: check_id=%s details=%s",
+                            check_id,
+                            failure_details(exc),
+                        )
+                collected = await collect_server(alias, app_settings)
+                result = {**(result or {}), **collected}
                 if result["errors"]:
                     status = "partial"
             else:
@@ -128,14 +145,22 @@ async def run_server_check(check_id: int) -> None:
         status = "failed"
         if kind == "ports":
             error = "TCP scan failed; check network connectivity and application logs"
-        elif isinstance(exc, (SSHError, ValueError)):
+        elif isinstance(exc, SSHError):
+            error = exc.safe_reason or "SSH check failed; check the worker logs."
+        elif (
+            isinstance(exc, ValueError)
+            and str(exc) == "SSH configuration and known hosts files are required"
+        ):
             error = str(exc)
         elif isinstance(exc, TimeoutError):
             error = "SSH check timed out"
         else:
             error = "SSH program or configuration could not be accessed"
         logger.warning(
-            "Server check failed: check_id=%s details=%s", check_id, failure_details(exc)
+            "Server check failed: check_id=%s reason=%s details=%s",
+            check_id,
+            error,
+            failure_details(exc),
         )
     async with db_session.get_session_factory()() as session, session.begin():
         check = await session.get(ServerCheck, check_id, with_for_update=True)
@@ -143,6 +168,7 @@ async def run_server_check(check_id: int) -> None:
             check.status, check.error, check.finished_at = status, error, utcnow()
             if result is not None:
                 check.result = result
+    await notify_inventory()
 
 
 @broker.task
@@ -161,6 +187,7 @@ async def run_provider_sync(run_id: int) -> None:
         encrypted, kind = provider.encrypted_token, provider.provider_type
         run.status, run.started_at = "running", utcnow()
 
+    await notify_inventory()
     error = "Provider synchronization failed. Check the provider settings and application logs."
     try:
         key = get_app_settings().provider_encryption_key
@@ -193,6 +220,7 @@ async def run_provider_sync(run_id: int) -> None:
             run = await session.get(ProviderSyncRun, run_id, with_for_update=True)
             if run is not None and run.status == "running":
                 run.status, run.error, run.finished_at = "failed", error, utcnow()
+    await notify_inventory()
 
 
 async def enqueue_server_check(server_id: int, kind: str) -> None:
@@ -226,6 +254,7 @@ async def enqueue_server_check(server_id: int, kind: str) -> None:
         )
     except Exception as exc:
         await mark_publish_failure(ServerCheck, job.id, exc)
+    await notify_inventory()
 
 
 async def enqueue_provider_sync(provider_id: int) -> None:
@@ -255,6 +284,7 @@ async def enqueue_provider_sync(provider_id: int) -> None:
         )
     except Exception as exc:
         await mark_publish_failure(ProviderSyncRun, job.id, exc)
+    await notify_inventory()
 
 
 async def mark_publish_failure(

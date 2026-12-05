@@ -1,7 +1,7 @@
 """Session authentication helpers for browser-facing pages."""
 
 import logging
-from fastapi import Request
+from fastapi import Request, WebSocket
 
 from src.db.models import User
 from src.db.repositories import UserRepository
@@ -11,7 +11,7 @@ SESSION_USER_ID = "web_user_id"
 logger = logging.getLogger(__name__)
 
 
-async def get_current_web_user(request: Request) -> User | None:
+async def get_current_web_user(request: Request | WebSocket) -> User | None:
     """Return the active user stored in the browser session, if any."""
     user_id = request.session.get(SESSION_USER_ID)
     if type(user_id) is not int:
@@ -61,6 +61,6 @@ def login_web_user(request: Request, user: User) -> None:
     request.session[SESSION_USER_ID] = user.id
 
 
-def logout_web_user(request: Request) -> None:
+def logout_web_user(request: Request | WebSocket) -> None:
     """Clear the browser-facing application session."""
     request.session.clear()

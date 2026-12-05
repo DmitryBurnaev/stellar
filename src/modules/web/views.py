@@ -36,6 +36,8 @@ from src.settings import AppSettings, get_app_settings
 from src.modules.auth.permissions import Permission, has_permission
 from src.modules.auth.dependencies import WebAccess
 from src.modules.web import auth as web_auth
+from src.modules.web.events import notify_inventory
+from src.modules.web.realtime import server_event_stream
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -382,11 +384,14 @@ async def server_list(
             else []
         )
     servers: list[ServerListRow] = []
+    scan_progress: dict[int, dict[str, Any]] = {}
     for server, ssh, ports, last_port_result in rows:
         if ssh is not None:
             tasks.refresh_status(ssh)
         if ports is not None:
             tasks.refresh_status(ports)
+            if ports.status in tasks.PENDING:
+                scan_progress[server.id] = ports.result or {}
         tcp_status, udp_status = port_check_states(server, ports)
         servers.append(
             ServerListRow(
@@ -407,6 +412,7 @@ async def server_list(
         context={
             "servers": servers,
             "groups": groups,
+            "scan_progress": scan_progress,
             "q": q,
             "group": group,
             "availability": availability,
@@ -510,6 +516,11 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
     }
     missing_favorites = sorted(favorite_keys - present_keys)
     latest_ssh = next((item for item in checks if item.kind == "ssh"), None)
+    ssh_connection = (
+        (latest_ssh.result or {}).get("ssh_connection", {}) if latest_ssh is not None else {}
+    )
+    if ssh_connection.get("alias") != server.ssh_alias:
+        ssh_connection = {}
     latest_scan = next((item for item in checks if item.kind == "ports"), None)
     completed_scans = [
         item for item in checks if item.kind == "ports" and item.status == "succeeded"
@@ -528,6 +539,7 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
             "return_query": request.query_params.get("return_query", ""),
             "checks": checks[:10],
             "latest_ssh": latest_ssh,
+            "ssh_connection": ssh_connection,
             "latest_scan": latest_scan,
             "successful_scan": successful_scan,
             "previous_scan_needs_confirmation": bool(completed_scans and not successful_scan),
@@ -560,6 +572,14 @@ async def port_scan_status(server_id: int) -> dict[str, Any]:
 async def ssh_check_status(server_id: int) -> dict[str, str]:
     check = await latest_server_check(server_id, "ssh")
     return {"status": check.status}
+
+
+@inventory_router.get("/servers/{server_id}/events")
+async def server_events(request: Request, server_id: int) -> Any:
+    async with db_session.get_session_factory()() as session:
+        if await session.get(Server, server_id) is None:
+            raise HTTPException(status_code=404, detail="Server not found")
+    return server_event_stream(request)
 
 
 async def latest_server_check(server_id: int, kind: str) -> ServerCheck:
@@ -626,6 +646,7 @@ async def set_favorite(request: Request, server_id: int) -> RedirectResponse:
                 session.add(FavoriteComponent(server_id=server_id, kind=kind, name=name))
             elif str(form.get("favorite")) == "0" and existing is not None:
                 await session.delete(existing)
+    await notify_inventory()
     return detail_redirect(server_id, str(form.get("return_query", "")))
 
 

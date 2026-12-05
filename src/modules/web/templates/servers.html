@@ -7,16 +7,32 @@
     'unverified': 'Unverified', 'no_address': 'No address'
 } %}
 {% set tone = 'ok' if state == 'succeeded' else ('pending' if state in pending_statuses else 'issue') %}
-<span class="server-check-badge server-check-badge-{{ tone }}">
-    <strong>{{ protocol }}</strong>
-    <span {% if protocol == 'SSH' %}data-server-ssh-badge{% else %}data-server-port-badge{% endif %}>{{ labels[state] | default('Failed') }}</span>
-</span>
+<span class="server-check-badge server-check-badge-{{ tone }}" aria-label="{{ protocol }}: {{ labels[state] | default('Failed') }}" title="{{ protocol }}: {{ labels[state] | default('Failed') }}">{{ protocol }}</span>
 {%- endmacro %}
 {% block content %}
-<section class="page-heading"><h1>Servers</h1></section>
-{% if feature_access.can_sync_providers and sync_providers %}
-<section class="card inventory-card" data-provider-sync-list="/providers/sync/status">
-    <h2>Provider synchronization</h2>
+<section class="page-heading servers-heading">
+    <h1>Servers</h1>
+    <div class="servers-actions">
+        <button class="btn btn-outline-primary" type="button" data-open-drawer="server-filters">Filters{% if q or group or availability %} · {{ (1 if q else 0) + (1 if group else 0) + (1 if availability else 0) }}{% endif %}</button>
+        {% if feature_access.can_sync_providers %}<button class="btn btn-outline-primary" type="button" data-open-drawer="provider-sync">Sync</button>{% endif %}
+    </div>
+</section>
+<dialog id="server-filters" class="server-drawer" aria-labelledby="server-filters-title" data-preserve-input>
+    <form class="server-drawer-layout" method="get" action="/servers" hx-boost="true" hx-push-url="true">
+        <header class="server-drawer-header"><h2 id="server-filters-title">Filters</h2><button class="btn-close" type="button" data-close-drawer aria-label="Close filters"></button></header>
+        <div class="server-drawer-content inventory-filters">
+            <label>IP or domain <input class="form-control" name="q" value="{{ q }}" type="search"></label>
+            <label>Group <select class="form-select" name="group"><option value="">All groups</option><option value="0" {% if group == '0' %}selected{% endif %}>No group</option>{% for item in groups %}<option value="{{ item.id }}" {% if item.id|string == group %}selected{% endif %}>{{ item.name }}</option>{% endfor %}</select></label>
+            <label>Availability <select class="form-select" name="availability"><option value="">All statuses</option><option value="available" {% if availability == 'available' %}selected{% endif %}>SSH reachable</option><option value="failed" {% if availability == 'failed' %}selected{% endif %}>Check failed</option><option value="unknown" {% if availability == 'unknown' %}selected{% endif %}>Not checked</option></select></label>
+        </div>
+        <footer class="server-drawer-footer"><a href="/servers" class="btn">Clear</a><button type="submit" class="btn btn-primary primary-button">Apply filters</button></footer>
+    </form>
+</dialog>
+{% if feature_access.can_sync_providers %}
+<dialog id="provider-sync" class="server-drawer" aria-labelledby="provider-sync-title" data-live-preserve>
+<div class="server-drawer-layout" data-provider-sync-list="/providers/sync/status">
+    <header class="server-drawer-header"><h2 id="provider-sync-title">Provider synchronization</h2><button class="btn-close" type="button" data-close-drawer aria-label="Close synchronization"></button></header>
+    <div class="server-drawer-content">
     {% for provider_id, name, run in sync_providers %}
     <div class="component-row" data-provider-id="{{ provider_id }}" data-run-id="{{ run.id if run else '' }}" data-job-state="{{ run.status if run else '' }}">
         <div>
@@ -27,20 +43,16 @@
             </div>
             {% if run and run.error %}<p class="form-alert" data-job-error>{{ run.error }}</p>{% endif %}
         </div>
-        <form method="post" action="/providers/{{ provider_id }}/sync" data-job-form>
+        <form method="post" action="/providers/{{ provider_id }}/sync" hx-boost="true" data-job-form>
             <input type="hidden" name="return_query" value="{{ request.url.query }}">
             <button class="btn btn-outline-primary" type="submit" {% if run and run.status in pending_statuses %}disabled{% endif %}>Sync {{ name }}</button>
         </form>
     </div>
-    {% endfor %}
-</section>
+    {% else %}<p class="muted">No providers support synchronization yet.</p>{% endfor %}
+    </div>
+</div>
+</dialog>
 {% endif %}
-<form class="inventory-filters" method="get" action="/servers">
-    <label>IP or domain <input class="form-control" name="q" value="{{ q }}" type="search"></label>
-    <label>Group <select class="form-select" name="group"><option value="">All groups</option><option value="0" {% if group == '0' %}selected{% endif %}>No group</option>{% for item in groups %}<option value="{{ item.id }}" {% if item.id|string == group %}selected{% endif %}>{{ item.name }}</option>{% endfor %}</select></label>
-    <label>Availability <select class="form-select" name="availability"><option value="">All statuses</option><option value="available" {% if availability == 'available' %}selected{% endif %}>SSH reachable</option><option value="failed" {% if availability == 'failed' %}selected{% endif %}>Check failed</option><option value="unknown" {% if availability == 'unknown' %}selected{% endif %}>Not checked</option></select></label>
-    <button type="submit" class="btn btn-primary primary-button">Search</button>
-</form>
 <div class="card inventory-list">
 {% for row in servers %}
     {# A running worker can still render the previous context when Jinja reloads this file. #}
@@ -76,13 +88,13 @@
             </div>
             {% if port_warning %}<p><span class="port-warning">Warning: {{ port_count }} open ports (limit: {{ port_warning_threshold }})</span></p>{% endif %}
             {% if checked_at %}<p>SSH checked {{ checked_at | moscow_datetime }} МСК</p>{% endif %}
-            <div class="server-scan-status" data-server-scan-progress hidden role="status">
-                <span data-server-scan-label></span>
-                <progress max="65535" value="0" aria-label="TCP ports checked"></progress>
+            {% set progress = scan_progress.get(server.id, {}) if scan_progress is defined else {} %}
+            <div class="server-scan-status" data-server-scan-progress {% if tcp_status not in pending_statuses %}hidden{% endif %} role="status">
+                <span data-server-scan-label>{% if tcp_status == 'running' %}Scanning · {{ progress.get('checked', 0) }} / {{ progress.get('total', 65535) }} TCP ports{% else %}Scan queued{% endif %}</span>
+                <progress max="{{ progress.get('total', 65535) }}" value="{{ progress.get('checked', 0) }}" aria-label="TCP ports checked"></progress>
             </div>
         </div>
     </article>
 {% else %}<p class="inventory-empty">No servers found.</p>{% endfor %}
 </div>
 {% endblock %}
-{% block scripts %}<script src="/static/js/inventory.js?v={{ static_assets_version }}" defer></script>{% endblock %}
