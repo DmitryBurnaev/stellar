@@ -4,6 +4,7 @@ import os
 import asyncio
 from collections.abc import AsyncGenerator
 from datetime import timedelta
+from pathlib import Path
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -226,6 +227,20 @@ async def test_inventory_permissions_checks_and_favorites(
         server_id = server.id
     user = User(username="operator", password="unused", is_active=True, is_admin=False)
     monkeypatch.setattr(auth, "get_current_web_user", AsyncMock(return_value=user))
+    test_app.settings.ssh_config_file = Path("/test/config")
+    monkeypatch.setattr(tasks, "get_app_settings", lambda: test_app.settings)
+    monkeypatch.setattr(
+        tasks,
+        "resolve_ssh_connection",
+        AsyncMock(
+            return_value={
+                "alias": "example",
+                "hostname": "example.test",
+                "user": "monitor",
+                "port": "2222",
+            }
+        ),
+    )
     monkeypatch.setattr(
         tasks,
         "scan_udp_ports",
@@ -359,7 +374,13 @@ async def test_inventory_permissions_checks_and_favorites(
         test_app.settings.open_ports_warning_threshold = 2
         assert "Warning: 2 open ports" not in (await client.get("/servers")).text
         monkeypatch.setattr(
-            tasks, "collect_server", AsyncMock(side_effect=SSHError("SSH connection was refused"))
+            tasks,
+            "collect_server",
+            AsyncMock(
+                side_effect=SSHError(
+                    "SSH connection was refused", safe_reason="SSH connection was refused"
+                )
+            ),
         )
         failed = await client.post(
             f"/servers/{server_id}/check", data={"return_query": "q=curl&group=0"}
@@ -368,6 +389,7 @@ async def test_inventory_permissions_checks_and_favorites(
         await tasks.run_server_check(publish_check.await_args_list[-1].args[0])
         detail = await client.get(f"/servers/{server_id}")
         assert "SSH connection was refused" in detail.text and "curl" in detail.text
+        assert "example.test" in detail.text and "monitor" in detail.text and "2222" in detail.text
         monkeypatch.setattr(
             tasks,
             "scan_tcp_ports",
@@ -418,6 +440,40 @@ async def test_inventory_permissions_checks_and_favorites(
             "succeeded",
             "failed",
         ]
+
+
+@pytest.mark.postgresql
+async def test_ssh_failure_reports_safe_reason_in_ui_and_logs(
+    inventory_database: async_sessionmaker,
+    test_app: StellarAPP,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    publish_check: AsyncMock,
+) -> None:
+    async with inventory_database() as session:
+        server = Server(ssh_alias="safe-test", provider=Provider(name="safe-test"))
+        session.add(server)
+        await session.commit()
+        server_id = server.id
+    user = User(username="admin", password="unused", is_active=True, is_admin=True)
+    monkeypatch.setattr(auth, "get_current_web_user", AsyncMock(return_value=user))
+    reason = "SSH authentication failed: the configured SSH_AUTH_SOCK does not exist in the worker environment."
+    monkeypatch.setattr(
+        tasks,
+        "collect_server",
+        AsyncMock(side_effect=SSHError("private SSH diagnostic", safe_reason=reason)),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=test_app),
+        base_url="https://testserver",
+        headers={"Origin": "https://testserver"},
+    ) as client:
+        assert (await client.post(f"/servers/{server_id}/check")).status_code == 303
+        await tasks.run_server_check(publish_check.await_args_list[-1].args[0])
+        detail = await client.get(f"/servers/{server_id}")
+        assert reason in detail.text and reason in caplog.text
+        assert "private SSH diagnostic" not in detail.text
+        assert "private SSH diagnostic" not in caplog.text
 
 
 @pytest.mark.postgresql

@@ -347,7 +347,7 @@ def test_server_list_shows_latest_check_states(
     assert f'class="inventory-row inventory-row-{row_state}"' in rendered
     for protocol, (tone, label) in zip(("SSH", "TCP", "UDP"), badges, strict=True):
         assert re.search(
-            rf'server-check-badge-{tone}">\s*<strong>{protocol}</strong>\s*<span[^>]*>{label}</span>',
+            rf'server-check-badge-{tone}" aria-label="{protocol}: {label}" title="{protocol}: {label}">{protocol}</span>',
             rendered,
         )
     assert ">example</a>" in rendered
@@ -369,7 +369,7 @@ def test_server_list_renders_rows_from_a_previous_handler(port_count: int | None
     assert ">example</a>" in rendered
     assert 'class="inventory-row inventory-row-warning"' in rendered
     assert "data-server-scan-state-unknown" in rendered
-    assert rendered.count(">Unverified</span>") == (1 if port_count is None else 2)
+    assert rendered.count(': Unverified" title=') == (1 if port_count is None else 2)
     assert ">Complete</span>" not in rendered
     assert ("Warning: 21 open ports" in rendered) is (port_count is not None)
 

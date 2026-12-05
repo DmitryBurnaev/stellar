@@ -4,17 +4,17 @@ from collections.abc import Iterator
 from typing import TypeAlias
 
 from fastapi import FastAPI
-from fastapi.routing import APIRoute, RouteContext, iter_route_contexts
+from fastapi.routing import APIRoute, APIWebSocketRoute, RouteContext, iter_route_contexts
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from src.modules.admin.app import AdminApp
 from src.modules.admin.auth import AdminAuth
 from src.modules.admin.authorization import FeatureAuthorization
-from src.modules.auth.dependencies import APIAccess, WebAccess
+from src.modules.auth.dependencies import APIAccess, WebAccess, WebSocketAccess
 from src.modules.auth.permissions import Permission
 
-Access: TypeAlias = APIAccess | WebAccess
+Access: TypeAlias = APIAccess | WebAccess | WebSocketAccess
 
 
 def iter_application_routes(app: FastAPI) -> Iterator[RouteContext]:
@@ -30,7 +30,7 @@ def route_access_policies(route: RouteContext) -> list[Access]:
     return [
         dependency.call
         for dependency in dependant.dependencies
-        if isinstance(dependency.call, (APIAccess, WebAccess))
+        if isinstance(dependency.call, (APIAccess, WebAccess, WebSocketAccess))
     ]
 
 
@@ -62,7 +62,7 @@ def validate_access_policies(app: FastAPI) -> None:
                     controller._validate_view(type(view))
                 continue
             raise ValueError(f"Mount without access policy: {path}")
-        if not isinstance(route, APIRoute):
+        if not isinstance(route, (APIRoute, APIWebSocketRoute)):
             if (
                 isinstance(route, Route)
                 and context.name in docs
@@ -77,6 +77,8 @@ def validate_access_policies(app: FastAPI) -> None:
                 continue
             raise ValueError(f"Route without access policy: {path}")
         for policy in policies:
+            if isinstance(route, APIWebSocketRoute) != isinstance(policy, WebSocketAccess):
+                raise ValueError(f"Incorrect route access policy: {path}")
             if isinstance(policy, WebAccess) and policy.permission is None:
                 if path != "/" or methods != {"GET"}:
                     raise ValueError(f"Unexpected authentication-only route: {path}")

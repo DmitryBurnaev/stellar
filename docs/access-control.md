@@ -18,6 +18,11 @@ Reading their status and results requires `INVENTORY`. Starting provider syncs
 and reading their status in the browser requires both `INVENTORY` and
 `PROVIDER_SYNC`. The scheduler runs against configured provider accounts.
 Favorite changes require both `INVENTORY` and `INVENTORY_ADMIN`.
+The inventory WebSocket requires `INVENTORY`, validates the browser origin and
+reloads user permissions throughout the connection. It carries change notices;
+the existing HTTP policies govern the data fetched after each notice.
+The server detail SSE stream requires `INVENTORY` and revalidates the browser
+session and permission while connected.
 
 An active superuser (`is_admin`) has every permission. Other active users need
 each explicit grant. The admin grant permits its holder to manage users and
