@@ -24,7 +24,11 @@ COMMANDS = {
     "os": "cat /etc/os-release",
     "packages": "dpkg-query -W -f='${binary:Package}\\t${Version}\\t${Architecture}\\t${db:Status-Abbrev}\\n'",
     "updates": "LC_ALL=C apt list --upgradable 2>/dev/null",
-    "apt_checked": "stat -c %Y /var/lib/apt/periodic/update-success-stamp",
+    "apt_checked": (
+        "if [ -e /var/lib/apt/periodic/update-success-stamp ]; then "
+        "LC_ALL=C stat -c %Y /var/lib/apt/periodic/update-success-stamp; "
+        "else printf 'unavailable\\n'; fi"
+    ),
     "images": "set -e; images=$(docker ps -a --format '{{.Image}}'); [ -n \"$images\" ] || exit 0; printf '%s\\n' \"$images\" | sort -u | while IFS= read -r image; do printf '%s\\t' \"$image\"; docker image inspect --format '{{json .Id}}\t{{json .RepoDigests}}' \"$image\"; done",
 }
 
@@ -82,15 +86,28 @@ async def collect_server(alias: str, settings: AppSettings) -> dict[str, Any]:
         "command_timeout": settings.ssh_command_timeout,
         "agent_socket": settings.ssh_auth_sock,
     }
-    await run_ssh_command(alias, "true", **kwargs)
+    await run_ssh_command(alias, "true", operation="connection", **kwargs)
     result: dict[str, Any] = {"available": True, "sections": {}, "errors": {}}
     output: dict[str, str] = {}
     for section, command in COMMANDS.items():
         try:
-            output[section] = await run_ssh_command(alias, command, **kwargs)
-        except (SSHError, OSError, TimeoutError):
-            logger.warning("Server check section failed: section=%s", section)
-            result["errors"][section] = "Could not collect this section"
+            output[section] = await run_ssh_command(alias, command, operation=section, **kwargs)
+        except SSHError as exc:
+            reason = exc.safe_reason or "Could not collect this section"
+            logger.warning(
+                "Server check section failed: host=%s section=%s reason=%s", alias, section, reason
+            )
+            result["errors"][section] = reason
+        except (OSError, TimeoutError) as exc:
+            reason = (
+                "Command timed out"
+                if isinstance(exc, TimeoutError)
+                else "SSH process could not be started"
+            )
+            logger.warning(
+                "Server check section failed: host=%s section=%s reason=%s", alias, section, reason
+            )
+            result["errors"][section] = reason
     sections = result["sections"]
     if "os" in output:
         sections["os"] = parse_os(output["os"])
@@ -98,12 +115,20 @@ async def collect_server(alias: str, settings: AppSettings) -> dict[str, Any]:
         sections["packages"] = parse_packages(output["packages"], output.get("updates", ""))
         sections["updates_known"] = "updates" in output
     if "apt_checked" in output:
-        try:
-            sections["apt_checked_at"] = datetime.fromtimestamp(
-                int(output["apt_checked"].strip()), UTC
-            ).isoformat()
-        except (ValueError, OverflowError, OSError):
-            result["errors"]["apt_checked"] = "Invalid APT index timestamp"
+        if output["apt_checked"].strip() == "unavailable":
+            sections["apt_checked_at"] = None
+            sections["apt_checked_unavailable"] = True
+            logger.info(
+                "APT update timestamp unavailable: host=%s stamp file does not exist", alias
+            )
+        else:
+            try:
+                sections["apt_checked_at"] = datetime.fromtimestamp(
+                    int(output["apt_checked"].strip()), UTC
+                ).isoformat()
+                sections["apt_checked_unavailable"] = False
+            except (ValueError, OverflowError, OSError):
+                result["errors"]["apt_checked"] = "Invalid APT index timestamp"
     if "images" in output:
         try:
             sections["images"] = parse_images(output["images"])

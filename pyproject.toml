@@ -22,6 +22,7 @@ dependencies = [
     "cryptography==50.0.2",
     "taskiq>=0.13.0",
     "taskiq-redis>=1.2.4",
+    "websockets>=15,<17",
 ]
 
 [dependency-groups]

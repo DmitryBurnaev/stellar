@@ -122,6 +122,10 @@ socket and files. An SSH configuration that uses `Include`, `IdentityFile`, or
 proxy commands must reference files and programs available inside the worker.
 On a host installation, the worker can inherit `SSH_AUTH_SOCK` from its environment
 or read it from `.env`. Restart the worker if its socket path changes.
+For a native macOS worker, use the socket from its shell environment. The
+`/run/host-services/ssh-auth.sock` path belongs to Docker Desktop containers.
+Environment variables take precedence over `.env`, including for workers launched
+from an IDE.
 Set `SSH_CONNECT_TIMEOUT` and `SSH_COMMAND_TIMEOUT` in seconds if needed.
 
 The check reads OS release information, installed dpkg packages, available APT
@@ -131,6 +135,8 @@ to read Docker metadata where needed. Stellar retains the last successful data
 for each section and shows the collection time and partial failures. Mark a
 package or image as a favorite in the server detail page. The recorded last manual
 update is entered in SQLAdmin and is separate from a check.
+Each SSH check also resolves the alias using the worker's OpenSSH configuration
+and saves the host, user and port for display, including when the connection fails.
 
 Start a TCP port scan from the server page. Stellar checks ports 1–65535 in the
 background from the worker's network. It groups ports that return service data
@@ -148,8 +154,9 @@ last successful service scan. Set
 SSH checks, TCP scans and provider syncs share a Redis queue. The worker can run
 two jobs at once. Each TCP scan runs up to 256 simultaneous probes. Set
 `TASKIQ_PORT_SCAN_CONCURRENCY` to adjust the per-scan limit.
-The web interface polls PostgreSQL-backed job status and
-displays results when jobs finish. If a worker disappears mid-job, the job is
+The worker publishes change notifications through Redis. The web interface
+receives them over a WebSocket and refreshes server-rendered HTML with htmx.
+If a worker disappears mid-job, the job is
 shown as failed after its deadline and can be started again.
 
 To exercise the SSH collector against a disposable test host, set

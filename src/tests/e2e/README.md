@@ -12,6 +12,9 @@ databases. Set `E2E_POSTGRES_HOST`, `E2E_POSTGRES_PORT`,
 The HTTP test client uses local, ephemeral ports. The run writes a JUnit report
 and status metadata under `.local/test-results/http-e2e/`.
 
+To exercise WebSocket notifications and permission revocation, set
+`RUN_REDIS_E2E=1` and `REDIS_URL` to an accessible Redis instance as well.
+
 `bash scripts/verify-containers.sh` runs the ordinary suite, PostgreSQL
 migration checks, and HTTP tests in a separate Compose project. The HTTP suite
 uses `--confcutdir=src/tests/e2e` to avoid the ordinary suite's fixtures.
