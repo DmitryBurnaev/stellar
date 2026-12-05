@@ -344,10 +344,15 @@ async def test_inventory_permissions_checks_and_favorites(
         assert detail.status_code == 200
         assert "<h1>example</h1>" in detail.text
         assert "Debian" in detail.text and "curl" in detail.text and "443" in detail.text
-        assert "TCP handshake only: 99" in detail.text
-        assert "53/udp" in detail.text and "Open or filtered: 1" in detail.text
+        assert "<dt>TCP handshake only</dt><dd>99</dd>" in detail.text
+        assert "53/udp" in detail.text and "<dt>Open or filtered</dt><dd>1</dd>" in detail.text
+        listing = (await client.get("/servers")).text
+        assert 'class="inventory-row inventory-row-ok"' in listing
+        assert listing.count('class="server-check-badge server-check-badge-ok"') == 3
         test_app.settings.open_ports_warning_threshold = 1
-        assert "Warning: 2 open ports" in (await client.get("/servers")).text
+        listing = (await client.get("/servers")).text
+        assert 'class="inventory-row inventory-row-warning"' in listing
+        assert "Warning: 2 open ports" in listing
         dashboard = (await client.get("/")).text
         assert "Warning: 2 open ports" in dashboard and "card-status-start bg-warning" in dashboard
         assert "Warning: exceeds limit of 1" in (await client.get(f"/servers/{server_id}")).text
@@ -390,6 +395,10 @@ async def test_inventory_permissions_checks_and_favorites(
         await tasks.run_server_check(publish_check.await_args_list[-1].args[0])
         detail = await client.get(f"/servers/{server_id}")
         assert "TCP scan failed" in detail.text and "No TCP services responded" in detail.text
+        listing = (await client.get("/servers")).text
+        assert 'class="inventory-row inventory-row-warning"' in listing
+        assert listing.count('class="server-check-badge server-check-badge-issue"') == 3
+        assert "Unverified" in listing
         assert "private diagnostic" not in caplog.text and "private diagnostic" not in detail.text
         user.can_view_inventory = False
         assert (await client.get(f"/servers/{server_id}")).status_code == 403

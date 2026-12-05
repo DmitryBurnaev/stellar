@@ -5,52 +5,155 @@
     {% if feature_access.can_manage_inventory %}<form method="post" action="/servers/{{ server.id }}/favorites"><input type="hidden" name="return_query" value="{{ return_query }}"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="name" value="{{ item.name }}"><input type="hidden" name="favorite" value="{{ '0' if (kind, item.name) in favorites else '1' }}"><button type="submit" class="btn btn-link text-button">{{ 'Remove from favorites' if (kind, item.name) in favorites else 'Add to favorites' }}</button></form>{% endif %}
 </li>
 {% endmacro %}
+{% macro port_stat(label, value, tone='') -%}
+<div class="port-chip{% if tone %} port-chip-{{ tone }}{% endif %}"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
+{%- endmacro %}
+{% macro port_entry(port, protocol, service) -%}
+<li class="port-service"><span class="port-service-number">{{ port }}/{{ protocol }}</span> <span>{{ service }}</span></li>
+{%- endmacro %}
 {% block content %}
 <section class="page-heading"><a class="back-link" href="/servers{% if return_query %}?{{ return_query }}{% endif %}">← Servers</a><h1>{{ server.ssh_alias }}</h1></section>
-<section class="card inventory-card"><h2>Server details</h2><dl class="detail-grid">
-<dt>IP address</dt><dd>{{ server.ip_address or 'Not assigned' }}</dd>
-{% if server.provider_data %}<dt>Provider name</dt><dd>{{ server.provider_name_override if server.provider_name_override is not none else server.provider_data.name }}</dd><dt>Provider status</dt><dd>{{ server.provider_status_override if server.provider_status_override is not none else server.provider_data.status }}</dd><dt>Provider tags</dt><dd>{{ server.provider_tags_override if server.provider_tags_override is not none else (server.provider_data.tags | join(', ')) }}</dd>{% endif %}
-<dt>Provider</dt><dd>{{ server.provider.name }}</dd><dt>Groups</dt><dd>{{ server.groups | map(attribute='name') | join(', ') or 'No group' }}</dd><dt>Domains</dt><dd>{{ server.domains | map(attribute='name') | join(', ') or 'None' }}</dd><dt>External scan address</dt><dd>{{ server.scan_address or server.ip_address or 'Not assigned' }}</dd><dt>Operating system</dt><dd>{{ sections.os.PRETTY_NAME if sections.os and sections.os.PRETTY_NAME else (server.os_name or 'Unknown') }} {{ server.os_version or '' if not sections.os else '' }}</dd><dt>Applications</dt><dd>{{ server.applications | map(attribute='name') | join(', ') or 'None' }}</dd><dt>Last manual update</dt><dd>{{ server.last_updated_at | moscow_datetime }}{% if server.last_updated_at %} МСК{% endif %}</dd>
-</dl></section>
-{% if server.provider_data and server.provider_data.metadata %}<details class="card inventory-card"><summary>Provider details</summary><pre>{{ (server.provider_data.metadata | combine_provider_overrides(server.provider_metadata_override)) | tojson(indent=2) }}</pre></details>{% endif %}
+<section class="card inventory-card server-summary" aria-labelledby="server-summary-title">
+    <h2 id="server-summary-title">Summary</h2>
+    <div class="server-summary-grid">
+        <div>
+            <h3>Server information</h3>
+            <dl class="detail-grid">
+                <dt>IP address</dt><dd>{{ server.ip_address or 'Not assigned' }}</dd>
+                <dt>External scan address</dt><dd>{{ server.scan_address or server.ip_address or 'Not assigned' }}</dd>
+                <dt>Operating system</dt><dd>{{ sections.os.PRETTY_NAME if sections.os and sections.os.PRETTY_NAME else (server.os_name or 'Unknown') }}{{ (' ' ~ server.os_version) if not sections.os and server.os_version else '' }}</dd>
+                <dt>Groups</dt><dd>{{ server.groups | map(attribute='name') | join(', ') or 'No group' }}</dd>
+                <dt>Domains</dt><dd>{{ server.domains | map(attribute='name') | join(', ') or 'None' }}</dd>
+                <dt>Applications</dt><dd>{{ server.applications | map(attribute='name') | join(', ') or 'None' }}</dd>
+                <dt>Last manual update</dt><dd>{{ server.last_updated_at | moscow_datetime }}{% if server.last_updated_at %} МСК{% endif %}</dd>
+                <dt>Provider</dt><dd>{{ server.provider.name }}</dd>
+                {% if server.provider_data %}
+                <dt>Provider name</dt><dd>{{ server.provider_name_override if server.provider_name_override is not none else server.provider_data.name }}</dd>
+                <dt>Provider status</dt><dd>{{ server.provider_status_override if server.provider_status_override is not none else server.provider_data.status }}</dd>
+                <dt>Provider tags</dt><dd>{{ server.provider_tags_override if server.provider_tags_override is not none else (server.provider_data.tags | join(', ')) }}</dd>
+                {% endif %}
+            </dl>
+        </div>
+        <div class="server-summary-provider">
+            <h3>Provider data</h3>
+            {% if server.provider_data %}
+            <pre tabindex="0" aria-label="Raw provider data"><code>{{ server.provider_data | tojson(indent=2) }}</code></pre>
+            {% if server.provider_metadata_override %}
+            <details>
+                <summary>Metadata with overrides</summary>
+                <pre tabindex="0" aria-label="Provider metadata with overrides"><code>{{ (server.provider_data.get('metadata') or {}) | combine_provider_overrides(server.provider_metadata_override) | tojson(indent=2) }}</code></pre>
+            </details>
+            {% endif %}
+            {% else %}
+            <p class="muted">No provider data available.</p>
+            {% endif %}
+        </div>
+    </div>
+</section>
 {% set checking = latest_ssh and latest_ssh.status in ('queued', 'running') %}
 <section class="card inventory-card server-check" {% if checking %}data-job-status-url="/servers/{{ server.id }}/check/status"{% endif %}><div class="section-header"><h2>Server check</h2>{% if feature_access.can_run_server_checks %}<form method="post" action="/servers/{{ server.id }}/check" data-job-form><input type="hidden" name="return_query" value="{{ return_query }}"><button class="btn btn-primary primary-button" type="submit" {% if checking %}disabled{% endif %}>Check server</button></form>{% endif %}</div>
 <div class="server-check-content">
-{% if latest_ssh %}<p>{% if checking %}<span data-job-status role="status">{{ latest_ssh.status | capitalize }}</span>{% else %}SSH {{ 'reachable' if latest_ssh.status in ('succeeded', 'partial') else 'check failed' }}{% endif %} · {{ (latest_ssh.finished_at or latest_ssh.started_at) | moscow_datetime }} МСК</p>{% if latest_ssh.error %}<div class="form-alert" role="alert">{{ latest_ssh.error }}{% if latest_ssh.error == 'SSH configuration and known hosts files are required' %}<p class="ssh-setup-hint">Set <code>SSH_CONFIG_FILE</code> and <code>SSH_KNOWN_HOSTS_FILE</code> to files readable by the worker. Configure the SSH alias and key, then restart the worker and try again.</p>{% endif %}</div>{% endif %}{% if latest_ssh.result and latest_ssh.result.errors %}<p class="form-alert">Some data could not be collected: {{ latest_ssh.result.errors.keys() | join(', ') }}. Earlier results are shown where available.</p>{% endif %}{% else %}<p>Not checked yet.</p>{% endif %}
+{% if latest_ssh %}<p>{% if checking %}<span data-job-status role="status">{{ latest_ssh.status | capitalize }}</span>{% else %}SSH {{ 'reachable' if latest_ssh.status in ('succeeded', 'partial') else 'check failed' }}{% endif %} · {{ (latest_ssh.finished_at or latest_ssh.started_at) | moscow_datetime }} МСК</p>{% if latest_ssh.error %}<div class="form-alert" role="alert">{{ latest_ssh.error }}{% if latest_ssh.error == 'SSH configuration and known hosts files are required' %}<p class="ssh-setup-hint">Set <code>SSH_CONFIG_FILE</code> and <code>SSH_KNOWN_HOSTS_FILE</code> to files readable by the worker. Configure the SSH alias, connect an agent via <code>SSH_AUTH_SOCK</code>, then restart the worker and try again.</p>{% endif %}</div>{% endif %}{% if latest_ssh.result and latest_ssh.result.errors %}<p class="form-alert">Some data could not be collected: {{ latest_ssh.result.errors.keys() | join(', ') }}. Earlier results are shown where available.</p>{% endif %}{% else %}<p>Not checked yet.</p>{% endif %}
 <p>APT index updated: {{ sections.get('apt_checked_at') | moscow_datetime }}{% if sections.apt_checked_at %} МСК{% endif %}</p>
 </div>
 </section>
 {% set scanning = latest_scan and latest_scan.status in ('queued', 'running') %}
-<section class="card inventory-card" {% if scanning %}data-job-status-url="/servers/{{ server.id }}/ports/status"{% endif %}><div class="section-header"><h2>TCP and UDP ports</h2>{% if feature_access.can_run_server_checks %}<form method="post" action="/servers/{{ server.id }}/ports" data-job-form><input type="hidden" name="return_query" value="{{ return_query }}"><button class="btn btn-primary primary-button" type="submit" {% if scanning %}disabled{% endif %}>Scan ports</button></form>{% endif %}</div>
-{% if latest_scan %}<p>Latest attempt: <span data-job-status>{{ latest_scan.status | capitalize }}{% if latest_scan.status == 'running' and latest_scan.result %} · {{ latest_scan.result.get('checked', 0) }} / {{ latest_scan.result.get('total', 65535) }} ports checked{% endif %}</span> · {{ (latest_scan.finished_at or latest_scan.started_at) | moscow_datetime }} МСК</p>{% if latest_scan.error %}<p class="form-alert">{{ latest_scan.error }}</p>{% endif %}{% else %}<p>Not checked yet.</p>{% endif %}
-{% if scanning %}
-{% set progress = latest_scan.result or {} %}
-{% set open_ports = progress.get('open_tcp_ports', []) if progress.get('scanner') == port_scanner else [] %}
-<div class="scan-progress" aria-live="polite"><div class="scan-progress-heading"><span class="scan-spinner" aria-hidden="true"></span><span data-scan-phase>{{ 'Scanning TCP ports' if latest_scan.status == 'running' else 'Waiting for the worker' }}</span></div>
-<progress data-scan-progress value="{{ progress.get('checked', 0) }}" max="{{ progress.get('total', 65535) }}" aria-label="TCP ports checked"></progress>
-<p>Open: <span data-scan-open-count>{{ open_ports | length }}</span></p>
-<div class="port-list" data-scan-open-ports>{% for port in open_ports | port_ranges %}<span class="open-port">{{ port }}</span>{% endfor %}</div></div>
-{% endif %}
-<p>Probes run from this Stellar host. Open ports return service data.</p>
-{% if successful_scan %}
-{% set result = successful_scan.result %}
-<p>Last completed scan for {{ result.address }} · {{ successful_scan.finished_at | moscow_datetime }} МСК</p>
-<div class="port-table"><table class="table table-vcenter"><thead><tr><th>Port</th><th>Expected service</th><th>Result</th><th>Response</th></tr></thead><tbody>
-{% for port in result.open_tcp_ports | port_ranges %}<tr><td>{{ port }}/tcp</td><td>{{ port_service(port | int, 'tcp') if '–' not in port else 'Multiple' }}</td><td>Open</td><td>Data received</td></tr>{% else %}<tr><td colspan="4">No TCP services responded</td></tr>{% endfor %}
-{% if result.udp %}{% for port in result.udp.open | sort %}<tr><td>{{ port }}/udp</td><td>{{ port_service(port, 'udp') }}</td><td>Open</td><td>Data received</td></tr>{% endfor %}{% endif %}
-</tbody></table></div>
-<p>Open: {{ result.open_tcp_ports | length }}{% if result.open_tcp_ports | length > port_warning_threshold %} <span class="port-warning">Warning: exceeds limit of {{ port_warning_threshold }}</span>{% endif %}</p>
-<p class="muted">Closed: {{ result.closed }} · Filtered or timed out: {{ result.timed_out }} · TCP handshake only: {{ result.handshake_only }}</p>
-{% if result.udp %}
-<h3>Common UDP ports</h3>
-<p>Open: {{ result.udp.open | length }}</p>
-<p class="muted">Closed: {{ result.udp.closed | length }} · Filtered: {{ result.udp.filtered | length }} · Open or filtered: {{ result.udp.open_or_filtered | length }}</p>
-<p class="muted">No response can mean a port is filtered or the service ignored the probe.</p>
-{% elif result.udp_error %}<p class="form-alert">{{ result.udp_error }}</p>
-{% else %}<p class="muted">Run a new scan to check common UDP ports.</p>{% endif %}
-{% elif previous_scan_needs_confirmation %}
-<p class="muted">Run a new scan to confirm which TCP services respond.</p>
-{% endif %}
+<section class="card inventory-card port-scan" aria-labelledby="port-scan-title"
+         {% if scanning %}data-job-status-url="/servers/{{ server.id }}/ports/status"{% endif %}>
+    <div class="section-header">
+        <h2 id="port-scan-title">TCP and UDP ports</h2>
+        {% if feature_access.can_run_server_checks %}
+        <form method="post" action="/servers/{{ server.id }}/ports" data-job-form>
+            <input type="hidden" name="return_query" value="{{ return_query }}">
+            <button class="btn btn-primary primary-button" type="submit" {% if scanning %}disabled{% endif %}>Scan ports</button>
+        </form>
+        {% endif %}
+    </div>
+
+    {% if latest_scan %}
+    <div class="port-scan-meta">
+        <span>Latest attempt</span>
+        <span class="port-chip port-scan-status{% if latest_scan.status == 'succeeded' %} port-chip-open{% endif %}" data-job-status>{{ latest_scan.status | capitalize }}{% if latest_scan.status == 'running' and latest_scan.result %} · {{ latest_scan.result.get('checked', 0) }} / {{ latest_scan.result.get('total', 65535) }} ports checked{% endif %}</span>
+        <span>{{ (latest_scan.finished_at or latest_scan.started_at) | moscow_datetime }} МСК</span>
+    </div>
+    {% if latest_scan.error %}<p class="form-alert">{{ latest_scan.error }}</p>{% endif %}
+    {% else %}
+    <p class="muted">Not checked yet.</p>
+    {% endif %}
+
+    {% if scanning %}
+    {% set progress = latest_scan.result or {} %}
+    {% set open_ports = progress.get('open_tcp_ports', []) if progress.get('scanner') == port_scanner else [] %}
+    <div class="scan-progress" aria-live="polite">
+        <div class="scan-progress-heading"><span class="scan-spinner" aria-hidden="true"></span><span data-scan-phase>{{ 'Scanning TCP ports' if latest_scan.status == 'running' else 'Waiting for the worker' }}</span></div>
+        <progress data-scan-progress value="{{ progress.get('checked', 0) }}" max="{{ progress.get('total', 65535) }}" aria-label="TCP ports checked"></progress>
+        <p class="port-chip port-chip-open">Open <strong data-scan-open-count>{{ open_ports | length }}</strong></p>
+        <div class="port-list" data-scan-open-ports>{% for port in open_ports | port_ranges %}<span class="open-port">{{ port }}</span>{% endfor %}</div>
+    </div>
+    {% endif %}
+
+    {% if successful_scan %}
+    {% set result = successful_scan.result %}
+    {% set tcp_open_count = result.open_tcp_ports | length %}
+    <p class="muted port-scan-target">
+        Last completed scan for <strong>{{ result.address }}</strong>
+        {% if latest_scan is not sameas successful_scan %} · {{ successful_scan.finished_at | moscow_datetime }} МСК{% endif %}
+    </p>
+    <div class="port-protocols">
+        <section class="port-protocol" aria-labelledby="tcp-ports-title">
+            <h3 id="tcp-ports-title">TCP ports</h3>
+            <dl class="port-stats">
+                {{ port_stat('Open', tcp_open_count, 'open') }}
+                {{ port_stat('Closed', result.closed) }}
+                {{ port_stat('Filtered or timed out', result.timed_out) }}
+                {{ port_stat('TCP handshake only', result.handshake_only) }}
+            </dl>
+            {% if tcp_open_count > port_warning_threshold %}
+            <p><span class="port-warning">Warning: exceeds limit of {{ port_warning_threshold }}</span></p>
+            {% endif %}
+            {% if result.open_tcp_ports %}
+            <h4>Responding services</h4>
+            <ul class="port-list port-services" aria-label="Responding TCP services">
+                {% for port in result.open_tcp_ports | port_ranges %}
+                {{ port_entry(port, 'tcp', port_service(port | int, 'tcp') if '–' not in port else 'Multiple') }}
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p class="muted">No TCP services responded</p>
+            {% endif %}
+        </section>
+
+        <section class="port-protocol" aria-labelledby="udp-ports-title">
+            <h3 id="udp-ports-title">Common UDP ports</h3>
+            {% if result.udp %}
+            <dl class="port-stats">
+                {{ port_stat('Open', result.udp.open | length, 'open') }}
+                {{ port_stat('Closed', result.udp.closed | length) }}
+                {{ port_stat('Filtered', result.udp.filtered | length) }}
+                {{ port_stat('Open or filtered', result.udp.open_or_filtered | length) }}
+            </dl>
+            {% if result.udp.open %}
+            <h4>Responding services</h4>
+            <ul class="port-list port-services" aria-label="Responding UDP services">
+                {% for port in result.udp.open | sort %}
+                {{ port_entry(port, 'udp', port_service(port, 'udp')) }}
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p class="muted">No UDP services responded</p>
+            {% endif %}
+            <p class="muted">No response can mean a port is filtered or the service ignored the probe.</p>
+            {% elif result.udp_error %}
+            <p class="form-alert">{{ result.udp_error }}</p>
+            {% else %}
+            <p class="muted">Run a new scan to check common UDP ports.</p>
+            {% endif %}
+        </section>
+    </div>
+    {% elif previous_scan_needs_confirmation %}
+    <p class="muted">Run a new scan to confirm which TCP services respond.</p>
+    {% endif %}
+    <p class="muted">Probes run from this Stellar host.</p>
 </section>
 <section class="card inventory-card"><h2>Favorites</h2><ul class="component-list">{% for item in sections.packages or [] %}{% if ('package', item.name) in favorites %}{{ component(item, 'package') }}{% endif %}{% endfor %}{% for item in sections.images or [] %}{% if ('image', item.name) in favorites %}{{ component(item, 'image') }}{% endif %}{% endfor %}{% for kind, name in missing_favorites %}<li class="component-row"><span><strong>{{ name }}</strong> <span class="muted">Not in the latest collected {{ 'packages' if kind == 'package' else 'images' }}</span></span>{% if feature_access.can_manage_inventory %}<form method="post" action="/servers/{{ server.id }}/favorites"><input type="hidden" name="return_query" value="{{ return_query }}"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="name" value="{{ name }}"><input type="hidden" name="favorite" value="0"><button class="btn btn-link text-button" type="submit">Remove from favorites</button></form>{% endif %}</li>{% endfor %}{% if not favorites %}<li>No favorites yet.</li>{% endif %}</ul><p class="muted">Packages collected {{ (section_dates.packages | moscow_datetime ~ ' МСК') if section_dates.packages else 'never' }} · Images collected {{ (section_dates.images | moscow_datetime ~ ' МСК') if section_dates.images else 'never' }}</p></section>
 {% for kind, label, items in [('package', 'Packages', sections.packages or []), ('image', 'Container images', sections.images or [])] %}

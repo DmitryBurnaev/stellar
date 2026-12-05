@@ -199,7 +199,7 @@ class Server(BaseModel):
     applications: Mapped[list[Application]] = relationship(secondary=server_applications)
 
     def __str__(self) -> str:
-        return self.ip_address or self.ssh_alias
+        return f"{self.ssh_alias} ({self.ip_address})"
 
 
 class ServerDomain(BaseModel):
