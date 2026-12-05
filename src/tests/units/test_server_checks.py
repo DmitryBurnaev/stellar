@@ -98,6 +98,16 @@ async def test_ssh_uses_known_hosts_and_redacts_remote_errors(
     assert "StrictHostKeyChecking=yes" in start.await_args.args
     assert "UserKnownHostsFile=/known_hosts" in start.await_args.args
     assert start.await_args.args[-2:] == ("server-alias", "true")
+    with pytest.raises(SSHError):
+        await ssh.run_ssh_command(
+            "server-alias",
+            "true",
+            config_file=Path("/config"),
+            known_hosts_file=Path("/known_hosts"),
+            agent_socket=Path("/run/agent.sock"),
+        )
+    assert start.await_args is not None
+    assert "IdentityAgent=/run/agent.sock" in start.await_args.args
     with pytest.raises(SSHError, match="Invalid SSH alias"):
         await ssh.run_ssh_command(
             "-oProxyCommand=bad",
@@ -105,6 +115,20 @@ async def test_ssh_uses_known_hosts_and_redacts_remote_errors(
             config_file=Path("/config"),
             known_hosts_file=Path("/known_hosts"),
         )
+
+
+async def test_collector_passes_agent_socket_to_ssh(
+    app_settings_test: AppSettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app_settings_test.ssh_config_file = Path("/config")
+    app_settings_test.ssh_known_hosts_file = Path("/known_hosts")
+    app_settings_test.ssh_auth_sock = Path("/run/agent.sock")
+    run = AsyncMock(side_effect=SSHError("stop after connection attempt"))
+    monkeypatch.setattr(server_checks, "run_ssh_command", run)
+    with pytest.raises(SSHError):
+        await server_checks.collect_server("example", app_settings_test)
+    assert run.await_args is not None
+    assert run.await_args.kwargs["agent_socket"] == Path("/run/agent.sock")
 
 
 async def test_real_ssh_collection(app_settings_test: AppSettings, tmp_path: Path) -> None:

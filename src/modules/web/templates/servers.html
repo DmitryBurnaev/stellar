@@ -1,4 +1,17 @@
 {% extends "base.html" %}
+{% macro check_badge(protocol, state) -%}
+{% set labels = {
+    'succeeded': 'Reachable' if protocol == 'SSH' else 'Complete',
+    'queued': 'Queued', 'running': 'Running', 'partial': 'Partial',
+    'failed': 'Failed', 'missing': 'Not checked', 'legacy': 'Needs rescan',
+    'unverified': 'Unverified', 'no_address': 'No address'
+} %}
+{% set tone = 'ok' if state == 'succeeded' else ('pending' if state in pending_statuses else 'issue') %}
+<span class="server-check-badge server-check-badge-{{ tone }}">
+    <strong>{{ protocol }}</strong>
+    <span {% if protocol == 'SSH' %}data-server-ssh-badge{% else %}data-server-port-badge{% endif %}>{{ labels[state] | default('Failed') }}</span>
+</span>
+{%- endmacro %}
 {% block content %}
 <section class="page-heading"><h1>Servers</h1></section>
 {% if feature_access.can_sync_providers and sync_providers %}
@@ -29,8 +42,46 @@
     <button type="submit" class="btn btn-primary primary-button">Search</button>
 </form>
 <div class="card inventory-list">
-{% for server, status, checked_at, port_count in servers %}
-    <article class="inventory-row{% if port_count is not none and port_count > port_warning_threshold %} has-port-warning{% endif %}" data-server-scan="/servers/{{ server.id }}/ports/status"><div><a href="/servers/{{ server.id }}?return_query={{ request.url.query | urlencode }}">{{ server.ssh_alias }}</a><p>{{ server.ip_address or 'Not assigned' }} · {{ server.domains | map(attribute='name') | join(', ') or 'No domains' }}</p>{% if port_count is not none and port_count > port_warning_threshold %}<span class="port-warning">Warning: {{ port_count }} open ports (limit: {{ port_warning_threshold }})</span>{% endif %}<div class="server-scan-status" data-server-scan-progress hidden role="status"><span data-server-scan-label></span><progress max="65535" value="0" aria-label="TCP ports checked"></progress></div></div><div><span>{{ server.provider.name }}</span><p>{{ server.groups | map(attribute='name') | join(', ') or 'No group' }}</p></div><div class="inventory-status">{% if status in ('succeeded', 'partial') %}SSH reachable{% elif status == 'failed' %}Check failed{% else %}Not checked{% endif %}{% if checked_at %}<p>{{ checked_at | moscow_datetime }} МСК</p>{% endif %}</div></article>
+{% for row in servers %}
+    {# A running worker can still render the previous context when Jinja reloads this file. #}
+    {% set legacy_row = row | length == 4 %}
+    {% if legacy_row %}
+        {% set server, ssh_status, checked_at, port_count = row %}
+        {% set ssh_status = ssh_status or 'missing' %}
+        {% set tcp_status = 'unverified' if port_count is not none else 'missing' %}
+        {% set udp_status = 'unverified' %}
+    {% else %}
+        {% set server, ssh_status, tcp_status, udp_status, checked_at, port_count = row %}
+    {% endif %}
+    {% set port_warning = port_count is not none and port_count > port_warning_threshold %}
+    {% set checks_complete = ssh_status == tcp_status == udp_status == 'succeeded' and not port_warning %}
+    <article class="inventory-row {{ 'inventory-row-ok' if checks_complete else 'inventory-row-warning' }}"
+             data-server-scan="/servers/{{ server.id }}/ports/status"
+             {% if legacy_row %}data-server-scan-state-unknown{% endif %}
+             {% if tcp_status in pending_statuses %}data-server-scan-pending{% endif %}
+             {% if ssh_status in pending_statuses %}data-server-ssh="/servers/{{ server.id }}/check/status"{% endif %}>
+        <div>
+            <a href="/servers/{{ server.id }}?return_query={{ request.url.query | urlencode }}">{{ server.ssh_alias }}</a>
+            <p>{{ server.ip_address or 'Not assigned' }} · {{ server.domains | map(attribute='name') | join(', ') or 'No domains' }}</p>
+        </div>
+        <div>
+            <span>{{ server.provider.name }}</span>
+            <p>{{ server.groups | map(attribute='name') | join(', ') or 'No group' }}</p>
+        </div>
+        <div class="inventory-status">
+            <div class="server-check-badges" role="group" aria-label="Server checks">
+                {{ check_badge('SSH', ssh_status) }}
+                {{ check_badge('TCP', tcp_status) }}
+                {{ check_badge('UDP', udp_status) }}
+            </div>
+            {% if port_warning %}<p><span class="port-warning">Warning: {{ port_count }} open ports (limit: {{ port_warning_threshold }})</span></p>{% endif %}
+            {% if checked_at %}<p>SSH checked {{ checked_at | moscow_datetime }} МСК</p>{% endif %}
+            <div class="server-scan-status" data-server-scan-progress hidden role="status">
+                <span data-server-scan-label></span>
+                <progress max="65535" value="0" aria-label="TCP ports checked"></progress>
+            </div>
+        </div>
+    </article>
 {% else %}<p class="inventory-empty">No servers found.</p>{% endfor %}
 </div>
 {% endblock %}

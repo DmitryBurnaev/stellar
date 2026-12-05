@@ -54,6 +54,7 @@ class AppSettings(BaseSettings):
     jwt_algorithm: str = "HS256"
     ssh_config_file: Path | None = None
     ssh_known_hosts_file: Path | None = None
+    ssh_auth_sock: Path | None = None
     ssh_connect_timeout: int = Field(default=15, gt=0)
     ssh_command_timeout: int = Field(default=40, gt=0)
     open_ports_warning_threshold: int = Field(default=20, ge=0, le=65535)

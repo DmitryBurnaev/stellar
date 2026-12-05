@@ -18,7 +18,8 @@ const isPending = (status) => status === "queued" || status === "running";
 const pendingLabel = (status) => status === "running" ? "Running" : "Queued";
 
 document.querySelectorAll("[data-server-scan]").forEach((row) => {
-    let wasPending = false;
+    const hasInitialScanState = !row.hasAttribute("data-server-scan-state-unknown");
+    let wasPending = row.hasAttribute("data-server-scan-pending");
     const poll = async () => {
         try {
             const response = await fetch(row.dataset.serverScan, {cache: "no-store"});
@@ -26,7 +27,7 @@ document.querySelectorAll("[data-server-scan]").forEach((row) => {
             if (response.ok) {
                 const job = await response.json();
                 const pending = isPending(job.status);
-                if (wasPending && !pending) {
+                if (pending !== wasPending && (hasInitialScanState || wasPending)) {
                     window.location.reload();
                     return;
                 }
@@ -34,6 +35,11 @@ document.querySelectorAll("[data-server-scan]").forEach((row) => {
                 const display = row.querySelector("[data-server-scan-progress]");
                 display.hidden = !pending;
                 if (pending) {
+                    if (hasInitialScanState) {
+                        row.querySelectorAll("[data-server-port-badge]").forEach((badge) => {
+                            badge.textContent = pendingLabel(job.status);
+                        });
+                    }
                     row.querySelector("[data-server-scan-label]").textContent = job.status === "running"
                         ? `Scanning · ${job.checked} / ${job.total} TCP ports`
                         : "Scan queued";
@@ -89,6 +95,14 @@ document.querySelectorAll("[data-job-status-url]").forEach((section) => {
             }
             section.querySelector("[data-scan-open-ports]").replaceChildren(openPorts);
         }
+        return false;
+    });
+});
+
+document.querySelectorAll("[data-server-ssh]").forEach((row) => {
+    pollJobs(row.dataset.serverSsh, (job) => {
+        if (!isPending(job.status)) return true;
+        row.querySelector("[data-server-ssh-badge]").textContent = pendingLabel(job.status);
         return false;
     });
 });

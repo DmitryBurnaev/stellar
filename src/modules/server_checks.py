@@ -17,6 +17,7 @@ class SSHOptions(TypedDict):
     known_hosts_file: Path
     connect_timeout: int
     command_timeout: int
+    agent_socket: Path | None
 
 
 COMMANDS = {
@@ -79,6 +80,7 @@ async def collect_server(alias: str, settings: AppSettings) -> dict[str, Any]:
         "known_hosts_file": settings.ssh_known_hosts_file,
         "connect_timeout": settings.ssh_connect_timeout,
         "command_timeout": settings.ssh_command_timeout,
+        "agent_socket": settings.ssh_auth_sock,
     }
     await run_ssh_command(alias, "true", **kwargs)
     result: dict[str, Any] = {"available": True, "sections": {}, "errors": {}}
