@@ -109,10 +109,19 @@ Set a separate external scan address for a server behind NAT. Otherwise Stellar
 checks the server's inventory IP address.
 
 Set `SSH_CONFIG_FILE` and `SSH_KNOWN_HOSTS_FILE` to files readable by the Taskiq
-worker. Configure the SSH user, port, host name, and `IdentityFile` in the SSH
-configuration. Populate known hosts with verified host keys before checking. For a
-container deployment, mount those files and private keys read-only in `worker` at the absolute
-paths used in the configuration and make them readable by the container user.
+worker. Configure the SSH alias, user, port and host name in the SSH configuration
+and populate known hosts with verified host keys. The host worker uses the socket
+in `SSH_AUTH_SOCK` to authenticate with identities loaded into ssh-agent.
+Use `ssh-add -l` to check the agent identities. OpenSSH `IdentityFile` and
+`IdentitiesOnly` settings still apply.
+
+For a container deployment, mount the agent socket, configuration and known hosts
+in the worker service of your deployment Compose file, and set these paths to their
+locations inside the container. The worker's container user needs access to the
+socket and files. An SSH configuration that uses `Include`, `IdentityFile`, or
+proxy commands must reference files and programs available inside the worker.
+On a host installation, the worker can inherit `SSH_AUTH_SOCK` from its environment
+or read it from `.env`. Restart the worker if its socket path changes.
 Set `SSH_CONNECT_TIMEOUT` and `SSH_COMMAND_TIMEOUT` in seconds if needed.
 
 The check reads OS release information, installed dpkg packages, available APT

@@ -18,6 +18,7 @@ async def run_ssh_command(
     known_hosts_file: Path,
     connect_timeout: int = 15,
     command_timeout: int = 40,
+    agent_socket: Path | None = None,
 ) -> str:
     """Execute a command with host-key verification and bounded execution time."""
     if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,254}", host) is None:
@@ -34,6 +35,7 @@ async def run_ssh_command(
         f"UserKnownHostsFile={known_hosts_file}",
         "-o",
         f"ConnectTimeout={connect_timeout}",
+        *(["-o", f"IdentityAgent={agent_socket}"] if agent_socket else []),
         "--",
         host,
         command,

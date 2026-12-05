@@ -1,14 +1,14 @@
 """HTML views for the browser-facing Stellar application."""
 
 import logging
-from typing import Annotated, Any, NamedTuple, TypeAlias
+from typing import Annotated, Any, NamedTuple, TYPE_CHECKING, TypeAlias
 from urllib.parse import parse_qsl, urlencode
 
 from fastapi import APIRouter, Depends, Request
 from fastapi import HTTPException
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, load_only, selectinload
 from starlette.responses import HTMLResponse, RedirectResponse
 from starlette.templating import Jinja2Templates
 
@@ -36,6 +36,11 @@ from src.settings import AppSettings, get_app_settings
 from src.modules.auth.permissions import Permission, has_permission
 from src.modules.auth.dependencies import WebAccess
 from src.modules.web import auth as web_auth
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from sqlalchemy.sql.expression import ScalarSelect
 
 router = APIRouter(include_in_schema=False)
 public_router = APIRouter(include_in_schema=False)
@@ -125,6 +130,46 @@ def open_port_count(result: dict[str, Any] | None) -> int | None:
     if not result or not isinstance(result.get("open_tcp_ports"), list):
         return None
     return len(set(result["open_tcp_ports"]))
+
+
+class ServerListRow(NamedTuple):
+    server: Server
+    ssh_status: str
+    tcp_status: str
+    udp_status: str
+    checked_at: "datetime | None"
+    port_count: int | None
+
+
+def latest_check_id(kind: str) -> "ScalarSelect[int]":
+    return (
+        sa.select(ServerCheck.id)
+        .where(ServerCheck.server_id == Server.id, ServerCheck.kind == kind)
+        .order_by(ServerCheck.id.desc())
+        .limit(1)
+        .correlate(Server)
+        .scalar_subquery()
+    )
+
+
+def port_check_states(server: Server, check: ServerCheck | None) -> tuple[str, str]:
+    if check and check.status in tasks.PENDING:
+        return check.status, check.status
+    if not (server.scan_address or server.ip_address):
+        return "no_address", "no_address"
+    if check is None:
+        return "missing", "missing"
+    if check.status != "succeeded":
+        return "failed", "unverified"
+    result = check.result or {}
+    tcp = (
+        "succeeded"
+        if result.get("scanner") == SCANNER and open_port_count(result) is not None
+        else "legacy"
+    )
+    if result.get("udp_error"):
+        return tcp, "failed"
+    return tcp, "succeeded" if result.get("udp") else "missing"
 
 
 STATIC_ASSETS_DIR = APP_DIR / "static"
@@ -283,7 +328,19 @@ async def server_list(
     group: str = "",
     availability: str = "",
 ) -> HTMLResponse:
-    statement = sa.select(Server).options(selectinload(Server.groups), selectinload(Server.domains))
+    ssh_check = aliased(ServerCheck)
+    port_check = aliased(ServerCheck)
+    statement = (
+        sa.select(Server, ssh_check, port_check, latest_port_result())
+        .outerjoin_from(Server, ssh_check, ssh_check.id == latest_check_id("ssh"))
+        .outerjoin_from(Server, port_check, port_check.id == latest_check_id("ports"))
+        .options(
+            selectinload(Server.groups),
+            selectinload(Server.domains),
+            load_only(ssh_check.status, ssh_check.started_at, ssh_check.finished_at),
+        )
+        .order_by(Server.ip_address)
+    )
     if q.strip():
         pattern = f"%{q.strip()}%"
         statement = statement.where(
@@ -310,17 +367,6 @@ async def server_list(
         .limit(1)
         .scalar_subquery()
     )
-    latest_checked_at = (
-        sa.select(ServerCheck.finished_at)
-        .where(
-            ServerCheck.server_id == Server.id,
-            ServerCheck.kind == "ssh",
-            ServerCheck.status.not_in(tasks.PENDING),
-        )
-        .order_by(ServerCheck.id.desc())
-        .limit(1)
-        .scalar_subquery()
-    )
     if availability == "available":
         statement = statement.where(latest_status.in_(["succeeded", "partial"]))
     elif availability == "failed":
@@ -328,19 +374,29 @@ async def server_list(
     elif availability == "unknown":
         statement = statement.where(latest_status.is_(None))
     async with db_session.get_session_factory()() as session:
-        rows = (
-            await session.execute(
-                statement.add_columns(
-                    latest_status, latest_checked_at, latest_port_result()
-                ).order_by(Server.ip_address)
-            )
-        ).all()
-        servers = [(row[0], row[1], row[2], open_port_count(row[3])) for row in rows]
+        rows = (await session.execute(statement)).all()
         groups = (await session.scalars(sa.select(ServerGroup).order_by(ServerGroup.name))).all()
         providers = (
             await provider_sync_rows(session)
             if has_permission(user, Permission.PROVIDER_SYNC)
             else []
+        )
+    servers: list[ServerListRow] = []
+    for server, ssh, ports, last_port_result in rows:
+        if ssh is not None:
+            tasks.refresh_status(ssh)
+        if ports is not None:
+            tasks.refresh_status(ports)
+        tcp_status, udp_status = port_check_states(server, ports)
+        servers.append(
+            ServerListRow(
+                server,
+                ssh.status if ssh else "missing",
+                tcp_status,
+                udp_status,
+                ssh.finished_at if ssh else None,
+                open_port_count(last_port_result),
+            )
         )
     return render_template(
         request,
