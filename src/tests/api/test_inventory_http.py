@@ -25,6 +25,8 @@ from src.db.models import (
     Server,
     ServerCheck,
     User,
+    Tag,
+    ServerGroup,
 )
 from src.modules.web import auth
 from src.modules.ssh import SSHError
@@ -80,6 +82,68 @@ async def test_provider_import_handles_manual_matches_conflicts_and_missing_ip(
         assert await session.scalar(sa.select(sa.func.count()).select_from(Server)) == 3
         without_ip = await session.scalar(sa.select(Server).where(Server.external_id == "3"))
         assert without_ip is not None and without_ip.ip_address is None
+
+
+@pytest.mark.postgresql
+async def test_server_filters_combine_local_and_provider_tags(
+    inventory_database: async_sessionmaker, test_app: StellarAPP, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with inventory_database() as session:
+        provider = Provider(name="Provider", provider_type="digitalocean")
+        group = ServerGroup(name="Production")
+        tag = Tag(name="local")
+        server = Server(
+            name="friendly",
+            ssh_alias="alias",
+            provider=provider,
+            groups=[group],
+            tags=[tag],
+            provider_data={"tags": ["old"]},
+            provider_tags_override="remote, shared",
+        )
+        other = Server(name="other", ssh_alias="other", provider=provider)
+        session.add_all([server, other])
+        await session.commit()
+        provider_id, group_id = provider.id, group.id
+    user = User(username="admin", password="unused", is_active=True, is_admin=True)
+    monkeypatch.setattr(auth, "get_current_web_user", AsyncMock(return_value=user))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=test_app), base_url="https://testserver"
+    ) as client:
+        response = await client.get(
+            "/servers",
+            params=[
+                ("provider", str(provider_id)),
+                ("group", str(group_id)),
+                ("tag", "local"),
+                ("tag", "remote"),
+            ],
+        )
+        assert response.status_code == 200
+        assert ">friendly</a>" in response.text
+        assert ">other</a>" not in response.text
+        assert "No domains" not in response.text
+        excluded = await client.get("/servers", params=[("tag", "old")])
+        assert ">friendly</a>" not in excluded.text
+
+
+@pytest.mark.postgresql
+async def test_runtime_and_inventory_jobs_are_independently_deduplicated(
+    inventory_database: async_sessionmaker, publish_check: AsyncMock
+) -> None:
+    async with inventory_database() as session:
+        server = Server(ssh_alias="example", provider=Provider(name="Test"))
+        session.add(server)
+        await session.commit()
+        server_id = server.id
+    await tasks.enqueue_server_check(server_id, "ssh")
+    await tasks.enqueue_server_check(server_id, "ssh")
+    await tasks.enqueue_server_check(server_id, "inventory")
+    await tasks.enqueue_server_check(server_id, "inventory")
+    assert publish_check.await_count == 2
+    async with inventory_database() as session:
+        kinds = (await session.scalars(sa.select(ServerCheck.kind))).all()
+        assert sorted(kinds) == ["inventory", "ssh"]
 
 
 @pytest.mark.postgresql
@@ -493,7 +557,7 @@ async def test_simultaneous_checks_for_one_server_are_serialized(
     active = 0
     maximum = 0
 
-    async def collect(alias: str, settings: object) -> dict:
+    async def collect(alias: str, settings: object, *, runtime: bool = False) -> dict:
         nonlocal active, maximum
         active += 1
         maximum = max(maximum, active)

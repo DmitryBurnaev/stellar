@@ -83,6 +83,18 @@ SSH host alias from the OpenSSH configuration available to Stellar. Users with
 Inventory can view and search servers. Server checks additionally require Server
 checks, and editing favorites requires Manage inventory.
 
+Server names are independent of SSH aliases and can be edited in SQLAdmin.
+Local tags are managed in SQLAdmin; server filters also include provider tags,
+respecting any manual provider tag override.
+
+The Taskiq scheduler runs the lightweight SSH runtime check every 30 minutes
+and the package and Docker image inventory daily at 03:00 Moscow time. Configure
+`TASKIQ_RUNTIME_CHECK_CRON` and `TASKIQ_INVENTORY_CHECK_CRON` to change the
+schedules; set either to an empty string to disable it. The timezone defaults
+to `Europe/Moscow` and can be changed with `TASKIQ_SERVER_CHECK_TIMEZONE`.
+Restart the scheduler after changing these values. Both checks can also be
+started separately from the server details page.
+
 Provider synchronization supports Selectel VDS and DigitalOcean; Selectel Cloud
 is reserved for a future integration. The **Provider sync** permission together
 with **Inventory** is required to synchronize. Configure the provider type and

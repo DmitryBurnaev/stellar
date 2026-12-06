@@ -7,7 +7,7 @@ from starlette.requests import Request
 from wtforms import PasswordField, SelectField
 from wtforms.validators import IPAddress, Optional, Regexp
 
-from src.db.models import Application, Provider, Server, ServerDomain, ServerGroup
+from src.db.models import Application, Provider, Server, ServerDomain, ServerGroup, Tag
 from src.modules.admin.views.base import BaseModelView
 from src.modules.admin.fields import MoscowDateTimeField
 from src.modules.auth.permissions import Permission
@@ -67,6 +67,13 @@ class ServerGroupAdminView(BaseModelView, model=ServerGroup):
     form_columns = (ServerGroup.name, ServerGroup.description, ServerGroup.servers)
 
 
+class TagAdminView(BaseModelView, model=Tag):
+    required_permission = Permission.INVENTORY_ADMIN
+    icon = "fa-solid fa-tags"
+    column_list = (Tag.id, Tag.name)
+    form_columns = (Tag.name, Tag.servers)
+
+
 class ServerAdminView(BaseModelView, model=Server):
     required_permission = Permission.INVENTORY_ADMIN
     icon = "fa-solid fa-server"
@@ -88,6 +95,7 @@ class ServerAdminView(BaseModelView, model=Server):
     column_list = (Server.id, Server.ip_address, Server.provider, Server.os_name, Server.os_version)
     form_columns = (
         Server.ip_address,
+        Server.name,
         Server.scan_address,
         Server.ssh_alias,
         Server.provider,
@@ -99,12 +107,15 @@ class ServerAdminView(BaseModelView, model=Server):
         Server.provider_tags_override,
         Server.provider_metadata_override,
         Server.groups,
+        Server.tags,
         Server.applications,
     )
 
     async def on_model_change(
         self, data: dict[str, Any], model: Any, is_created: bool, request: Request
     ) -> None:
+        if not data.get("name") and is_created:
+            data["name"] = data.get("ssh_alias")
         overrides = data.get("provider_metadata_override")
         if overrides is not None and not isinstance(overrides, dict):
             raise ValueError("Provider metadata override must be a JSON object")
