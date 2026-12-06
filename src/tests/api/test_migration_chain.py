@@ -47,6 +47,10 @@ async def test_permission_schema_at_migration_head() -> None:
             )
         )
         command.upgrade(config, "head")
+        assert (
+            connection.scalar(sa.text("SELECT name FROM servers WHERE ssh_alias = 'legacy-server'"))
+            == "legacy-server"
+        )
         status, finished_at = connection.execute(
             sa.text("SELECT status, finished_at FROM server_checks")
         ).one()
@@ -78,6 +82,8 @@ async def test_permission_schema_at_migration_head() -> None:
             "server_checks",
             "favorite_components",
             "provider_sync_runs",
+            "tags",
+            "server_tags",
         } <= set(sa.inspect(connection).get_table_names())
 
     try:

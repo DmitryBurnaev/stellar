@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% macro check_badge(protocol, state) -%}
+{% macro check_badge(protocol, state, checked_at=none) -%}
 {% set labels = {
     'succeeded': 'Reachable' if protocol == 'SSH' else 'Complete',
     'queued': 'Queued', 'running': 'Running', 'partial': 'Partial',
@@ -7,13 +7,15 @@
     'unverified': 'Unverified', 'no_address': 'No address'
 } %}
 {% set tone = 'ok' if state == 'succeeded' else ('pending' if state in pending_statuses else 'issue') %}
-<span class="server-check-badge server-check-badge-{{ tone }}" aria-label="{{ protocol }}: {{ labels[state] | default('Failed') }}" title="{{ protocol }}: {{ labels[state] | default('Failed') }}">{{ protocol }}</span>
+{% set description = protocol ~ ' ' ~ labels[state] | default('Failed') ~ (' · ' ~ (checked_at | moscow_datetime) ~ ' МСК' if checked_at else '') %}
+<span tabindex="0" class="server-check-badge server-check-badge-{{ tone }}" aria-label="{{ description }}" title="{{ description }}" data-tooltip="{{ description }}">{{ protocol }}</span>
 {%- endmacro %}
 {% block content %}
 <section class="page-heading servers-heading">
     <h1>Servers</h1>
     <div class="servers-actions">
-        <button class="btn btn-outline-primary" type="button" data-open-drawer="server-filters">Filters{% if q or group or availability %} · {{ (1 if q else 0) + (1 if group else 0) + (1 if availability else 0) }}{% endif %}</button>
+        {% set filter_count = (1 if q else 0) + (1 if group else 0) + (1 if availability else 0) + (1 if provider else 0) + (selected_tags | default([]) | length) %}
+        <button class="btn btn-outline-primary" type="button" data-open-drawer="server-filters">Filters{% if filter_count %} · {{ filter_count }}{% endif %}</button>
         {% if feature_access.can_sync_providers %}<button class="btn btn-outline-primary" type="button" data-open-drawer="provider-sync">Sync</button>{% endif %}
     </div>
 </section>
@@ -23,6 +25,8 @@
         <div class="server-drawer-content inventory-filters">
             <label>IP or domain <input class="form-control" name="q" value="{{ q }}" type="search"></label>
             <label>Group <select class="form-select" name="group"><option value="">All groups</option><option value="0" {% if group == '0' %}selected{% endif %}>No group</option>{% for item in groups %}<option value="{{ item.id }}" {% if item.id|string == group %}selected{% endif %}>{{ item.name }}</option>{% endfor %}</select></label>
+            <label>Provider <select class="form-select" name="provider"><option value="">All providers</option>{% for item in inventory_providers %}<option value="{{ item.id }}" {% if item.id|string == provider %}selected{% endif %}>{{ item.name }}</option>{% endfor %}</select></label>
+            <label>Tags <select class="form-select" name="tag" multiple>{% for item in available_tags %}<option value="{{ item }}" {% if item in selected_tags %}selected{% endif %}>{{ item }}</option>{% endfor %}</select></label>
             <label>Availability <select class="form-select" name="availability"><option value="">All statuses</option><option value="available" {% if availability == 'available' %}selected{% endif %}>SSH reachable</option><option value="failed" {% if availability == 'failed' %}selected{% endif %}>Check failed</option><option value="unknown" {% if availability == 'unknown' %}selected{% endif %}>Not checked</option></select></label>
         </div>
         <footer class="server-drawer-footer"><a href="/servers" class="btn">Clear</a><button type="submit" class="btn btn-primary primary-button">Apply filters</button></footer>
@@ -72,22 +76,18 @@
              {% if legacy_row %}data-server-scan-state-unknown{% endif %}
              {% if tcp_status in pending_statuses %}data-server-scan-pending{% endif %}
              {% if ssh_status in pending_statuses %}data-server-ssh="/servers/{{ server.id }}/check/status"{% endif %}>
-        <div>
-            <a href="/servers/{{ server.id }}?return_query={{ request.url.query | urlencode }}">{{ server.ssh_alias }}</a>
-            <p>{{ server.ip_address or 'Not assigned' }} · {{ server.domains | map(attribute='name') | join(', ') or 'No domains' }}</p>
-        </div>
-        <div>
-            <span>{{ server.provider.name }}</span>
-            <p>{{ server.groups | map(attribute='name') | join(', ') or 'No group' }}</p>
+        <div class="server-identity">
+            <span class="provider-logo" title="{{ server.provider.name }}" aria-label="{{ server.provider.name }}">{% if server.provider.provider_type in ('selectel_vds', 'selectel_cloud') %}<img src="/static/img/selectel.svg" alt="">{% elif server.provider.provider_type == 'digitalocean' %}<img src="/static/img/digitalocean.svg" alt="">{% else %}<svg viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="5" width="24" height="9" rx="2"/><rect x="4" y="18" width="24" height="9" rx="2"/><path d="M9 10h1m-1 13h1m5-13h8m-8 13h8"/></svg>{% endif %}</span>
+            <span>{% for item in server.groups | sort(attribute='name') %}<a href="{{ group_filter_url(request, item.id) }}">{{ item.name }}</a> / {% endfor %}<a href="/servers/{{ server.id }}?return_query={{ request.url.query | urlencode }}">{{ server.name or server.ssh_alias }}</a>
+            <p>{{ server.ip_address or 'Not assigned' }}{% if server.domains %} · {{ server.domains | map(attribute='name') | join(', ') }}{% endif %}</p></span>
         </div>
         <div class="inventory-status">
             <div class="server-check-badges" role="group" aria-label="Server checks">
-                {{ check_badge('SSH', ssh_status) }}
-                {{ check_badge('TCP', tcp_status) }}
-                {{ check_badge('UDP', udp_status) }}
+                {{ check_badge('SSH', ssh_status, checked_at) }}
+                {{ check_badge('TCP', tcp_status, (port_dates | default({})).get(server.id)) }}
+                {{ check_badge('UDP', udp_status, (port_dates | default({})).get(server.id)) }}
             </div>
             {% if port_warning %}<p><span class="port-warning">Warning: {{ port_count }} open ports (limit: {{ port_warning_threshold }})</span></p>{% endif %}
-            {% if checked_at %}<p>SSH checked {{ checked_at | moscow_datetime }} МСК</p>{% endif %}
             {% set progress = scan_progress.get(server.id, {}) if scan_progress is defined else {} %}
             <div class="server-scan-status" data-server-scan-progress {% if tcp_status not in pending_statuses %}hidden{% endif %} role="status">
                 <span data-server-scan-label>{% if tcp_status == 'running' %}Scanning · {{ progress.get('checked', 0) }} / {{ progress.get('total', 65535) }} TCP ports{% else %}Scan queued{% endif %}</span>

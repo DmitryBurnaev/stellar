@@ -121,7 +121,7 @@ async def run_server_check(check_id: int) -> None:
                     )
                 else:
                     result["udp"] = udp
-            elif kind == "ssh":
+            elif kind in ("ssh", "inventory"):
                 app_settings = get_app_settings()
                 if app_settings.ssh_config_file is not None:
                     try:
@@ -135,7 +135,7 @@ async def run_server_check(check_id: int) -> None:
                             check_id,
                             failure_details(exc),
                         )
-                collected = await collect_server(alias, app_settings)
+                collected = await collect_server(alias, app_settings, runtime=kind == "ssh")
                 result = {**(result or {}), **collected}
                 if result["errors"]:
                     status = "partial"
@@ -327,4 +327,36 @@ async def schedule_provider_sync() -> None:
             await enqueue_provider_sync(provider_id)
         except (LookupError, ValueError):
             # The provider was removed or changed while the schedule was dispatched.
+            continue
+
+
+@broker.task(
+    schedule=(
+        [{"cron": settings.runtime_check_cron, "cron_offset": settings.server_check_timezone}]
+        if settings.runtime_check_cron
+        else []
+    )
+)
+async def schedule_runtime_checks() -> None:
+    await schedule_server_checks("ssh")
+
+
+@broker.task(
+    schedule=(
+        [{"cron": settings.inventory_check_cron, "cron_offset": settings.server_check_timezone}]
+        if settings.inventory_check_cron
+        else []
+    )
+)
+async def schedule_inventory_checks() -> None:
+    await schedule_server_checks("inventory")
+
+
+async def schedule_server_checks(kind: str) -> None:
+    async with db_session.get_session_factory()() as session:
+        server_ids = (await session.scalars(sa.select(Server.id))).all()
+    for server_id in server_ids:
+        try:
+            await enqueue_server_check(server_id, kind)
+        except LookupError:
             continue

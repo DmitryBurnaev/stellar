@@ -31,6 +31,15 @@ COMMANDS = {
     ),
     "images": "set -e; images=$(docker ps -a --format '{{.Image}}'); [ -n \"$images\" ] || exit 0; printf '%s\\n' \"$images\" | sort -u | while IFS= read -r image; do printf '%s\\t' \"$image\"; docker image inspect --format '{{json .Id}}\t{{json .RepoDigests}}' \"$image\"; done",
 }
+COMMANDS["images"] = (
+    'set -e; images=$(docker image ls -aq --no-trunc); [ -n "$images" ] || exit 0; printf \'%s\\n\' "$images" | sort -u | while IFS= read -r image; do docker image inspect --format \'{{json .RepoTags}}\t{{json .Id}}\t{{json .RepoDigests}}\t{{json .Created}}\t{{json .Size}}\' "$image" || exit; done'
+)
+RUNTIME_COMMANDS = {
+    "load": "cat /proc/loadavg; getconf _NPROCESSORS_ONLN",
+    "memory": "cat /proc/meminfo",
+    "disk": "df -Pk /",
+    "containers": "docker ps --format '{{json .}}'",
+}
 
 
 def parse_os(output: str) -> dict[str, str]:
@@ -64,9 +73,24 @@ def parse_packages(installed: str, upgrades: str) -> list[dict[str, Any]]:
 def parse_images(output: str) -> list[dict[str, Any]]:
     images: list[dict[str, Any]] = []
     for line in output.splitlines():
-        parts = line.split("\t", 2)
-        if len(parts) != 3:
+        parts = line.split("\t")
+        if len(parts) not in (3, 5):
             raise ValueError("Invalid Docker image response")
+        if len(parts) == 5:
+            tags, image_id, digests, created, size = (json.loads(part) for part in parts)
+            if not isinstance(image_id, str) or not isinstance(size, int):
+                raise ValueError("Invalid Docker image metadata")
+            for name in tags or [image_id]:
+                images.append(
+                    {
+                        "name": name,
+                        "id": image_id,
+                        "digests": digests or [],
+                        "created": created,
+                        "size": size,
+                    }
+                )
+            continue
         image_id = json.loads(parts[1])
         digests = json.loads(parts[2])
         if not isinstance(image_id, str) or not isinstance(digests, (list, type(None))):
@@ -75,7 +99,9 @@ def parse_images(output: str) -> list[dict[str, Any]]:
     return images
 
 
-async def collect_server(alias: str, settings: AppSettings) -> dict[str, Any]:
+async def collect_server(
+    alias: str, settings: AppSettings, *, runtime: bool = False
+) -> dict[str, Any]:
     """Preserve independently successful sections when another command fails."""
     if settings.ssh_config_file is None or settings.ssh_known_hosts_file is None:
         raise ValueError("SSH configuration and known hosts files are required")
@@ -89,7 +115,7 @@ async def collect_server(alias: str, settings: AppSettings) -> dict[str, Any]:
     await run_ssh_command(alias, "true", operation="connection", **kwargs)
     result: dict[str, Any] = {"available": True, "sections": {}, "errors": {}}
     output: dict[str, str] = {}
-    for section, command in COMMANDS.items():
+    for section, command in (RUNTIME_COMMANDS if runtime else COMMANDS).items():
         try:
             output[section] = await run_ssh_command(alias, command, operation=section, **kwargs)
         except SSHError as exc:
@@ -109,6 +135,55 @@ async def collect_server(alias: str, settings: AppSettings) -> dict[str, Any]:
             )
             result["errors"][section] = reason
     sections = result["sections"]
+    if runtime:
+        if "load" in output:
+            try:
+                lines = output["load"].splitlines()
+                sections["load"] = {
+                    "values": [float(value) for value in lines[0].split()[:3]],
+                    "cpus": int(lines[1]),
+                }
+            except (ValueError, IndexError):
+                result["errors"]["load"] = "Invalid CPU load response"
+        if "memory" in output:
+            try:
+                memory = {
+                    line.split(":", 1)[0]: int(line.split(":", 1)[1].split()[0])
+                    for line in output["memory"].splitlines()
+                    if ":" in line and line.split(":", 1)[1].split()
+                }
+                sections["memory"] = {
+                    "total": memory["MemTotal"] * 1024,
+                    "available": memory["MemAvailable"] * 1024,
+                }
+            except (ValueError, KeyError):
+                result["errors"]["memory"] = "Invalid memory response"
+        if "disk" in output:
+            try:
+                fields = output["disk"].splitlines()[-1].split()
+                sections["disk"] = {
+                    "total": int(fields[1]) * 1024,
+                    "available": int(fields[3]) * 1024,
+                }
+            except (ValueError, IndexError):
+                result["errors"]["disk"] = "Invalid disk response"
+        if "containers" in output:
+            try:
+                containers = [
+                    json.loads(line) for line in output["containers"].splitlines() if line.strip()
+                ]
+                sections["containers"] = [
+                    {
+                        "name": item["Names"],
+                        "image": item["Image"],
+                        "ports": item.get("Ports", ""),
+                        "uptime": item["Status"],
+                    }
+                    for item in containers
+                ]
+            except (ValueError, KeyError, TypeError):
+                result["errors"]["containers"] = "Invalid Docker container response"
+        return result
     if "os" in output:
         sections["os"] = parse_os(output["os"])
     if "packages" in output:

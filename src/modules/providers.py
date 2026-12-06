@@ -89,6 +89,7 @@ async def apply_snapshot(
                 provider_id=provider.id,
                 ip_address=item.ip_address,
                 ssh_alias=alias[:255],
+                name=alias[:255],
                 external_id=item.external_id,
             )
             session.add(server)

@@ -129,6 +129,12 @@ server_applications = sa.Table(
         "application_id", sa.ForeignKey("applications.id", ondelete="RESTRICT"), primary_key=True
     ),
 )
+server_tags = sa.Table(
+    "server_tags",
+    BaseModel.metadata,
+    sa.Column("server_id", sa.ForeignKey("servers.id", ondelete="CASCADE"), primary_key=True),
+    sa.Column("tag_id", sa.ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True),
+)
 
 
 class Provider(BaseModel):
@@ -172,6 +178,16 @@ class ServerGroup(BaseModel):
         return self.name
 
 
+class Tag(BaseModel):
+    __tablename__ = "tags"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(sa.String(128), unique=True)
+    servers: Mapped[list["Server"]] = relationship(secondary=server_tags, back_populates="tags")
+
+    def __str__(self) -> str:
+        return self.name
+
+
 class Server(BaseModel):
     __tablename__ = "servers"
     __table_args__ = (sa.UniqueConstraint("provider_id", "external_id"),)
@@ -179,6 +195,12 @@ class Server(BaseModel):
     ip_address: Mapped[str | None] = mapped_column(sa.String(45), unique=True)
     scan_address: Mapped[str | None] = mapped_column(sa.String(45))
     ssh_alias: Mapped[str] = mapped_column(sa.String(255))
+    name: Mapped[str] = mapped_column(
+        sa.String(255),
+        default=lambda context: (
+            context.get_current_parameters()["ssh_alias"] if context is not None else ""
+        ),
+    )
     provider_id: Mapped[int] = mapped_column(sa.ForeignKey("providers.id", ondelete="RESTRICT"))
     os_name: Mapped[str | None] = mapped_column(sa.String(128))
     os_version: Mapped[str | None] = mapped_column(sa.String(128))
@@ -197,6 +219,7 @@ class Server(BaseModel):
         secondary=server_groups, back_populates="servers"
     )
     applications: Mapped[list[Application]] = relationship(secondary=server_applications)
+    tags: Mapped[list[Tag]] = relationship(secondary=server_tags, back_populates="servers")
 
     def __str__(self) -> str:
         return f"{self.ssh_alias} ({self.ip_address})"

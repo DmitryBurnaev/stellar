@@ -18,6 +18,9 @@ class TaskSettings(BaseSettings):
     )
     provider_sync_cron: str = Field(default="", validation_alias="PROVIDER_SYNC_CRON")
     provider_sync_timezone: str = "Europe/Moscow"
+    runtime_check_cron: str = "*/30 * * * *"
+    inventory_check_cron: str = "0 3 * * *"
+    server_check_timezone: str = "Europe/Moscow"
 
     queue_name: str = Field(default="stellar:tasks", min_length=1)
     consumer_group_name: str = Field(default="stellar", min_length=1)

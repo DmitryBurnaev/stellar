@@ -41,6 +41,42 @@ def test_package_versions_and_docker_metadata() -> None:
     ]
 
 
+def test_all_docker_images_include_size_and_creation() -> None:
+    result = server_checks.parse_images(
+        '["app:latest","app:v1"]\t"sha256:123"\t[]\t"2026-12-01T10:00:00Z"\t2048\n'
+    )
+    assert [item["name"] for item in result] == ["app:latest", "app:v1"]
+    assert result[0]["size"] == 2048
+    assert result[0]["created"] == "2026-12-01T10:00:00Z"
+
+
+async def test_runtime_collects_metrics_when_docker_fails(
+    app_settings_test: AppSettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app_settings_test.ssh_config_file = Path("/config")
+    app_settings_test.ssh_known_hosts_file = Path("/known_hosts")
+
+    async def run(host: str, command: str, **kwargs: object) -> str:
+        outputs = {
+            "true": "",
+            server_checks.RUNTIME_COMMANDS["load"]: "0.1 0.2 0.3 1/100 10\n4\n",
+            server_checks.RUNTIME_COMMANDS["memory"]: "MemTotal: 1000 kB\nMemAvailable: 600 kB\n",
+            server_checks.RUNTIME_COMMANDS[
+                "disk"
+            ]: "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda 100 40 60 40% /\n",
+        }
+        if command == server_checks.RUNTIME_COMMANDS["containers"]:
+            raise SSHError("docker error", safe_reason="Docker unavailable")
+        return outputs[command]
+
+    monkeypatch.setattr(server_checks, "run_ssh_command", run)
+    result = await server_checks.collect_server("example", app_settings_test, runtime=True)
+    assert result["sections"]["load"] == {"values": [0.1, 0.2, 0.3], "cpus": 4}
+    assert result["sections"]["memory"] == {"total": 1024000, "available": 614400}
+    assert result["sections"]["disk"] == {"total": 102400, "available": 61440}
+    assert result["errors"] == {"containers": "Docker unavailable"}
+
+
 async def test_resolve_ssh_connection_excludes_private_configuration(tmp_path: Path) -> None:
     config = tmp_path / "config"
     config.write_text(
@@ -268,6 +304,9 @@ async def test_real_ssh_collection(app_settings_test: AppSettings, tmp_path: Pat
     assert "apt_checked" not in result["errors"]
     assert "apt_checked_at" in result["sections"]
     assert "images" in result["errors"] or "images" in result["sections"]
+    runtime = await server_checks.collect_server(alias, app_settings_test, runtime=True)
+    assert {"load", "memory", "disk"} <= runtime["sections"].keys()
+    assert "containers" in runtime["errors"] or "containers" in runtime["sections"]
     empty_known_hosts = tmp_path / "known_hosts"
     empty_known_hosts.touch()
     app_settings_test.ssh_known_hosts_file = empty_known_hosts

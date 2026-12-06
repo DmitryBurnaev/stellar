@@ -101,7 +101,7 @@ def test_server_events_deliver_updates_and_revoke_access(harness: Harness) -> No
         "id"
     ]
     server = harness.query(
-        "INSERT INTO servers (ssh_alias, provider_id) VALUES ('sse-test', :provider) RETURNING id",
+        "INSERT INTO servers (name, ssh_alias, provider_id) VALUES ('sse-test', 'sse-test', :provider) RETURNING id",
         provider=provider,
     )[0]["id"]
     path = f"/servers/{server}/events"
