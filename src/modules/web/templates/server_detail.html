@@ -12,7 +12,9 @@
 <li class="port-service"><span class="port-service-number">{{ port }}/{{ protocol }}</span> <span>{{ service }}</span></li>
 {%- endmacro %}
 {% block content %}
-<section class="page-heading"><a class="back-link" href="/servers{% if return_query %}?{{ return_query }}{% endif %}">← Servers</a><h1>{{ server.ssh_alias }}</h1></section>
+<section class="page-heading"><a class="back-link" href="/servers{% if return_query %}?{{ return_query }}{% endif %}">← Servers</a><h1>{{ server.name or server.ssh_alias }}</h1><button class="btn btn-outline-primary" type="button" data-open-drawer="provider-data">Provider data</button></section>
+<dialog id="provider-data" class="server-drawer" aria-labelledby="provider-data-title"><div class="server-drawer-layout"><header class="server-drawer-header"><h2 id="provider-data-title">Provider data</h2><button class="btn-close" type="button" data-close-drawer aria-label="Close provider data"></button></header><div class="server-drawer-content">
+{% if server.provider_data %}<pre tabindex="0"><code>{{ server.provider_data | tojson(indent=2) }}</code></pre>{% if server.provider_metadata_override %}<details><summary>Metadata with overrides</summary><pre><code>{{ (server.provider_data.get('metadata') or {}) | combine_provider_overrides(server.provider_metadata_override) | tojson(indent=2) }}</code></pre></details>{% endif %}{% else %}<p>No provider data available.</p>{% endif %}</div></div></dialog>
 <section class="card inventory-card server-summary" aria-labelledby="server-summary-title">
     <h2 id="server-summary-title">Summary</h2>
     <div class="server-summary-grid">
@@ -34,38 +36,31 @@
                 {% endif %}
             </dl>
         </div>
-        <div class="server-summary-provider">
-            <h3>Provider data</h3>
-            {% if server.provider_data %}
-            <pre tabindex="0" aria-label="Raw provider data"><code>{{ server.provider_data | tojson(indent=2) }}</code></pre>
-            {% if server.provider_metadata_override %}
-            <details>
-                <summary>Metadata with overrides</summary>
-                <pre tabindex="0" aria-label="Provider metadata with overrides"><code>{{ (server.provider_data.get('metadata') or {}) | combine_provider_overrides(server.provider_metadata_override) | tojson(indent=2) }}</code></pre>
-            </details>
-            {% endif %}
-            {% else %}
-            <p class="muted">No provider data available.</p>
-            {% endif %}
+        <div class="server-monitoring">
+            <h3>Monitoring</h3>
+            {% if sections.load %}<p>CPU load (1 / 5 / 15 min): <strong>{{ sections.load['values'] | join(' / ') }}</strong> · {{ sections.load.cpus }} CPUs</p>{% else %}<p>CPU load: Unknown</p>{% endif %}
+            {% if sections.memory %}<p>Memory: {{ (sections.memory.total - sections.memory.available) | human_bytes }} / {{ sections.memory.total | human_bytes }}</p><progress value="{{ sections.memory.total - sections.memory.available }}" max="{{ sections.memory.total }}"></progress>{% else %}<p>Memory: Unknown</p>{% endif %}
+            {% if sections.disk %}<p>Disk /: {{ (sections.disk.total - sections.disk.available) | human_bytes }} / {{ sections.disk.total | human_bytes }}</p><progress value="{{ sections.disk.total - sections.disk.available }}" max="{{ sections.disk.total }}"></progress>{% else %}<p>Disk: Unknown</p>{% endif %}
+            <p class="muted">Collected {{ (section_dates.load | moscow_datetime ~ ' МСК') if section_dates.load else 'never' }}</p>
         </div>
     </div>
 </section>
+<section class="card inventory-card runtime-group" aria-label="Runtime">
 {% set checking = latest_ssh and latest_ssh.status in ('queued', 'running') %}
-<section id="server-check-panel" class="card inventory-card server-check" data-server-events-url="/servers/{{ server.id }}/events" {% if checking %}data-job-status-url="/servers/{{ server.id }}/check/status"{% endif %}><div class="section-header"><h2>Server check</h2>{% if feature_access.can_run_server_checks %}<form hx-boost="true" hx-target="#server-check-panel" hx-select="#server-check-panel" hx-swap="outerHTML" method="post" action="/servers/{{ server.id }}/check" data-job-form><input type="hidden" name="return_query" value="{{ return_query }}"><button class="btn btn-primary primary-button" type="submit" {% if checking %}disabled{% endif %}>Check server</button></form>{% endif %}</div>
+<section id="server-check-panel" class="server-check" data-server-events-url="/servers/{{ server.id }}/events" {% if checking %}data-job-status-url="/servers/{{ server.id }}/check/status"{% endif %}><div class="section-header"><h2>Runtime</h2>{% if feature_access.can_run_server_checks %}<form hx-boost="true" hx-target="#server-check-panel" hx-select="#server-check-panel" hx-swap="outerHTML" method="post" action="/servers/{{ server.id }}/check" data-job-form><input type="hidden" name="return_query" value="{{ return_query }}"><button class="btn btn-primary primary-button" type="submit" {% if checking %}disabled{% endif %}>Check runtime</button></form>{% endif %}</div>
 <div class="server-check-content" aria-live="polite">
-<dl class="detail-grid ssh-connection">
-<dt>SSH alias</dt><dd>{{ server.ssh_alias }}</dd>
-{% if ssh_connection %}<dt>Host</dt><dd>{{ ssh_connection.get('hostname', 'Unknown') }}</dd><dt>User</dt><dd>{{ ssh_connection.get('user', 'Unknown') }}</dd><dt>Port</dt><dd>{{ ssh_connection.get('port', 'Unknown') }}</dd>{% else %}<dt>Connection</dt><dd>{{ 'Not available from the latest check' if latest_ssh else 'Available after a server check' }}</dd>{% endif %}
-</dl>
+<p><code>SSH {{ server.ssh_alias }}{% if ssh_connection %} · {{ ssh_connection.get('user', 'Unknown') }}@{{ ssh_connection.get('hostname', 'Unknown') }}:{{ ssh_connection.get('port', 'Unknown') }}{% endif %}</code></p>
+<div class="runtime-timeline">
 {% if latest_ssh %}<p>{% if checking %}<span data-job-status role="status">{{ latest_ssh.status | capitalize }}</span>{% else %}SSH {{ 'reachable' if latest_ssh.status in ('succeeded', 'partial') else 'check failed' }}{% endif %} · {{ (latest_ssh.finished_at or latest_ssh.started_at) | moscow_datetime }} МСК</p>{% if latest_ssh.error %}<div class="form-alert" role="alert">{{ latest_ssh.error }}{% if latest_ssh.error == 'SSH configuration and known hosts files are required' %}<p class="ssh-setup-hint">Set <code>SSH_CONFIG_FILE</code> and <code>SSH_KNOWN_HOSTS_FILE</code> to files readable by the worker. Configure the SSH alias, connect an agent via <code>SSH_AUTH_SOCK</code>, then restart the worker and try again.</p>{% endif %}</div>{% endif %}{% if latest_ssh.result and latest_ssh.result.errors %}<div class="form-alert" role="alert"><p>Some data could not be collected. Earlier results are shown where available.</p><ul>{% for section, error in latest_ssh.result.errors.items() %}<li>{{ section }}: {{ error }}</li>{% endfor %}</ul></div>{% endif %}{% else %}<p>Not checked yet.</p>{% endif %}
 <p>APT index updated: {{ sections.get('apt_checked_at') | moscow_datetime }}{% if sections.apt_checked_at %} МСК{% elif sections.get('apt_checked_unavailable') %} (APT update timestamp file is absent){% endif %}</p>
 </div>
+</div>
 </section>
 {% set scanning = latest_scan and latest_scan.status in ('queued', 'running') %}
-<section class="card inventory-card port-scan" aria-labelledby="port-scan-title"
+<section class="port-scan" aria-labelledby="port-scan-title"
          {% if scanning %}data-job-status-url="/servers/{{ server.id }}/ports/status"{% endif %}>
     <div class="section-header">
-        <h2 id="port-scan-title">TCP and UDP ports</h2>
+        <h3 id="port-scan-title">TCP and UDP ports</h3>
         {% if feature_access.can_run_server_checks %}
         <form hx-boost="true" method="post" action="/servers/{{ server.id }}/ports" data-job-form>
             <input type="hidden" name="return_query" value="{{ return_query }}">
@@ -159,9 +154,12 @@
     {% endif %}
     <p class="muted">Probes run from this Stellar host.</p>
 </section>
+</section>
 <section class="card inventory-card"><h2>Favorites</h2><ul class="component-list">{% for item in sections.packages or [] %}{% if ('package', item.name) in favorites %}{{ component(item, 'package') }}{% endif %}{% endfor %}{% for item in sections.images or [] %}{% if ('image', item.name) in favorites %}{{ component(item, 'image') }}{% endif %}{% endfor %}{% for kind, name in missing_favorites %}<li class="component-row"><span><strong>{{ name }}</strong> <span class="muted">Not in the latest collected {{ 'packages' if kind == 'package' else 'images' }}</span></span>{% if feature_access.can_manage_inventory %}<form hx-boost="true" method="post" action="/servers/{{ server.id }}/favorites"><input type="hidden" name="return_query" value="{{ return_query }}"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="name" value="{{ name }}"><input type="hidden" name="favorite" value="0"><button class="btn btn-link text-button" type="submit">Remove from favorites</button></form>{% endif %}</li>{% endfor %}{% if not favorites %}<li>No favorites yet.</li>{% endif %}</ul><p class="muted">Packages collected {{ (section_dates.packages | moscow_datetime ~ ' МСК') if section_dates.packages else 'never' }} · Images collected {{ (section_dates.images | moscow_datetime ~ ' МСК') if section_dates.images else 'never' }}</p></section>
-{% for kind, label, items in [('package', 'Packages', sections.packages or []), ('image', 'Container images', sections.images or [])] %}
-<details class="card inventory-card"><summary>{{ label }} · {{ items | length }}</summary><label class="component-search">Find {{ label | lower }} <input type="search" data-component-search></label><ul class="component-list">{% for item in items %}{{ component(item, kind) }}{% else %}<li>No data collected.</li>{% endfor %}</ul></details>
-{% endfor %}
+<section class="card inventory-card"><div class="section-header"><h2>Docker</h2>{% if feature_access.can_run_server_checks %}<form hx-boost="true" method="post" action="/servers/{{ server.id }}/inventory"><input type="hidden" name="return_query" value="{{ return_query }}"><button class="btn btn-outline-primary" type="submit" {% if latest_inventory and latest_inventory.status in ('queued', 'running') %}disabled{% endif %}>Refresh inventory</button></form>{% endif %}</div>
+{% if latest_inventory %}<p>Inventory: {{ latest_inventory.status }} · {{ (latest_inventory.finished_at or latest_inventory.started_at) | moscow_datetime }} МСК</p>{% if latest_inventory.error %}<p class="form-alert">{{ latest_inventory.error }}</p>{% endif %}{% if latest_inventory.result and latest_inventory.result.errors %}<ul>{% for section, error in latest_inventory.result.errors.items() %}<li>{{ section }}: {{ error }}</li>{% endfor %}</ul>{% endif %}{% endif %}
+<h3>Running containers</h3><div class="table-responsive"><table class="table"><thead><tr><th>Name</th><th>Image</th><th>Ports</th><th>Uptime</th></tr></thead><tbody>{% for item in sections.containers or [] %}<tr><td>{{ item.name }}</td><td>{{ item.image }}</td><td>{{ item.ports or '—' }}</td><td>{{ item.uptime }}</td></tr>{% else %}<tr><td colspan="4">{{ 'No running containers' if sections.containers is defined else 'Not collected' }}</td></tr>{% endfor %}</tbody></table></div>
+<h3>Images</h3><div class="table-responsive"><table class="table"><thead><tr><th>Name</th><th>Created</th><th>Size</th><th></th></tr></thead><tbody>{% for item in sections.images or [] %}<tr><td>{{ item.name }}</td><td>{{ item.get('created') | image_datetime }}</td><td>{{ item.get('size') | human_bytes }}</td><td>{% if feature_access.can_manage_inventory %}<form hx-boost="true" method="post" action="/servers/{{ server.id }}/favorites"><input type="hidden" name="return_query" value="{{ return_query }}"><input type="hidden" name="kind" value="image"><input type="hidden" name="name" value="{{ item.name }}"><input type="hidden" name="favorite" value="{{ '0' if ('image', item.name) in favorites else '1' }}"><button class="btn btn-link text-button">{{ 'Remove favorite' if ('image', item.name) in favorites else 'Favorite' }}</button></form>{% endif %}</td></tr>{% else %}<tr><td colspan="4">No images collected</td></tr>{% endfor %}</tbody></table></div></section>
+<details class="card inventory-card"><summary>Packages · {{ (sections.packages or []) | length }}</summary><label class="component-search">Find packages <input type="search" data-component-search></label><ul class="component-list compact-packages">{% for item in sections.packages or [] %}{{ component(item, 'package') }}{% else %}<li>No data collected.</li>{% endfor %}</ul></details>
 <section class="card inventory-card"><h2>Recent operations</h2><ul class="history-list">{% for check in checks %}<li>{{ check.started_at | moscow_datetime }} МСК · {{ 'Server check' if check.kind == 'ssh' else 'Port scan' }} · {{ check.status }}</li>{% else %}<li>No operations yet.</li>{% endfor %}</ul></section>
 {% endblock %}

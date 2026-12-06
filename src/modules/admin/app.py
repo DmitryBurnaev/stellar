@@ -19,6 +19,7 @@ from src.modules.admin.views.inventory import (
     ServerAdminView,
     ServerDomainAdminView,
     ServerGroupAdminView,
+    TagAdminView,
 )
 from src.db import session as db_session
 from src.modules.auth.permissions import Permission
@@ -28,6 +29,7 @@ INVENTORY_VIEWS: tuple[type[BaseModelView], ...] = (
     ProviderAdminView,
     ApplicationAdminView,
     ServerGroupAdminView,
+    TagAdminView,
     ServerAdminView,
     ServerDomainAdminView,
 )

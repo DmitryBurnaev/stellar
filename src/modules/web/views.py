@@ -1,6 +1,7 @@
 """HTML views for the browser-facing Stellar application."""
 
 import logging
+from datetime import datetime
 from typing import Annotated, Any, NamedTuple, TYPE_CHECKING, TypeAlias
 from urllib.parse import parse_qsl, urlencode
 
@@ -40,8 +41,6 @@ from src.modules.web.events import notify_inventory
 from src.modules.web.realtime import server_event_stream
 
 if TYPE_CHECKING:
-    from datetime import datetime
-
     from sqlalchemy.sql.expression import ScalarSelect
 
 router = APIRouter(include_in_schema=False)
@@ -66,6 +65,40 @@ DashboardUser: TypeAlias = Annotated[User, Depends(dashboard_access)]
 InventoryUser: TypeAlias = Annotated[User, Depends(inventory_access)]
 templates = Jinja2Templates(directory=APP_DIR / "modules" / "web" / "templates")
 templates.env.filters["moscow_datetime"] = format_moscow_datetime
+
+
+def group_filter_url(request: Request, group_id: int) -> str:
+    values = [(key, value) for key, value in request.query_params.multi_items() if key != "group"]
+    return "/servers?" + urlencode([*values, ("group", str(group_id))])
+
+
+templates.env.globals["group_filter_url"] = group_filter_url
+
+
+def human_bytes(value: int | None) -> str:
+    if value is None:
+        return "Unknown"
+    amount = float(value)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if amount < 1024 or unit == "TiB":
+            return f"{amount:.1f} {unit}"
+        amount /= 1024
+    return "Unknown"
+
+
+templates.env.filters["human_bytes"] = human_bytes
+
+
+def image_datetime(value: str | None) -> str:
+    if not value:
+        return "Unknown"
+    try:
+        return format_moscow_datetime(datetime.fromisoformat(value.replace("Z", "+00:00"))) + " МСК"
+    except ValueError:
+        return "Unknown"
+
+
+templates.env.filters["image_datetime"] = image_datetime
 
 
 def port_ranges(ports: list[int]) -> list[str]:
@@ -329,6 +362,7 @@ async def server_list(
     q: str = "",
     group: str = "",
     availability: str = "",
+    provider: str = "",
 ) -> HTMLResponse:
     ssh_check = aliased(ServerCheck)
     port_check = aliased(ServerCheck)
@@ -339,6 +373,7 @@ async def server_list(
         .options(
             selectinload(Server.groups),
             selectinload(Server.domains),
+            selectinload(Server.tags),
             load_only(ssh_check.status, ssh_check.started_at, ssh_check.finished_at),
         )
         .order_by(Server.ip_address)
@@ -358,6 +393,10 @@ async def server_list(
         statement = statement.where(
             ~Server.groups.any() if group_id == 0 else Server.groups.any(ServerGroup.id == group_id)
         )
+    if provider:
+        if not provider.isdecimal():
+            raise HTTPException(status_code=400, detail="Invalid provider")
+        statement = statement.where(Server.provider_id == int(provider))
     latest_status = (
         sa.select(ServerCheck.status)
         .where(
@@ -378,6 +417,9 @@ async def server_list(
     async with db_session.get_session_factory()() as session:
         rows = (await session.execute(statement)).all()
         groups = (await session.scalars(sa.select(ServerGroup).order_by(ServerGroup.name))).all()
+        inventory_providers = (
+            await session.scalars(sa.select(Provider).order_by(Provider.name))
+        ).all()
         providers = (
             await provider_sync_rows(session)
             if has_permission(user, Permission.PROVIDER_SYNC)
@@ -385,11 +427,24 @@ async def server_list(
         )
     servers: list[ServerListRow] = []
     scan_progress: dict[int, dict[str, Any]] = {}
+    port_dates: dict[int, Any] = {}
+    selected_tags = [value for value in request.query_params.getlist("tag") if value]
+    available_tags: set[str] = set(selected_tags)
     for server, ssh, ports, last_port_result in rows:
+        effective_provider_tags = (
+            [tag.strip() for tag in server.provider_tags_override.split(",") if tag.strip()]
+            if server.provider_tags_override is not None
+            else (server.provider_data or {}).get("tags", [])
+        )
+        effective_tags = {tag.name for tag in server.tags} | set(effective_provider_tags)
+        available_tags.update(effective_tags)
+        if not set(selected_tags).issubset(effective_tags):
+            continue
         if ssh is not None:
             tasks.refresh_status(ssh)
         if ports is not None:
             tasks.refresh_status(ports)
+            port_dates[server.id] = ports.finished_at or ports.started_at
             if ports.status in tasks.PENDING:
                 scan_progress[server.id] = ports.result or {}
         tcp_status, udp_status = port_check_states(server, ports)
@@ -399,7 +454,7 @@ async def server_list(
                 ssh.status if ssh else "missing",
                 tcp_status,
                 udp_status,
-                ssh.finished_at if ssh else None,
+                (ssh.finished_at or ssh.started_at) if ssh else None,
                 open_port_count(last_port_result),
             )
         )
@@ -412,6 +467,11 @@ async def server_list(
         context={
             "servers": servers,
             "groups": groups,
+            "inventory_providers": inventory_providers,
+            "provider": provider,
+            "selected_tags": selected_tags,
+            "available_tags": sorted(available_tags),
+            "port_dates": port_dates,
             "scan_progress": scan_progress,
             "q": q,
             "group": group,
@@ -503,7 +563,7 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
     sections: dict[str, Any] = {}
     section_dates: dict[str, Any] = {}
     for check in checks:
-        if check.kind == "ssh" and check.result:
+        if check.kind in ("ssh", "inventory") and check.result:
             for name, value in check.result.get("sections", {}).items():
                 if name not in sections:
                     sections[name] = value
@@ -516,6 +576,7 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
     }
     missing_favorites = sorted(favorite_keys - present_keys)
     latest_ssh = next((item for item in checks if item.kind == "ssh"), None)
+    latest_inventory = next((item for item in checks if item.kind == "inventory"), None)
     ssh_connection = (
         (latest_ssh.result or {}).get("ssh_connection", {}) if latest_ssh is not None else {}
     )
@@ -531,7 +592,7 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
     return render_template(
         request,
         "server_detail.html",
-        title=server.ssh_alias,
+        title=server.name or server.ssh_alias,
         current="servers",
         current_user=user,
         context={
@@ -539,6 +600,7 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
             "return_query": request.query_params.get("return_query", ""),
             "checks": checks[:10],
             "latest_ssh": latest_ssh,
+            "latest_inventory": latest_inventory,
             "ssh_connection": ssh_connection,
             "latest_scan": latest_scan,
             "successful_scan": successful_scan,
@@ -601,6 +663,11 @@ async def check_server(request: Request, server_id: int) -> RedirectResponse:
     return await queue_check(request, server_id, "ssh")
 
 
+@checks_router.post("/servers/{server_id}/inventory")
+async def check_inventory(request: Request, server_id: int) -> RedirectResponse:
+    return await queue_check(request, server_id, "inventory")
+
+
 @favorites_router.post("/servers/{server_id}/favorites")
 async def set_favorite(request: Request, server_id: int) -> RedirectResponse:
     form = await request.form()
@@ -627,7 +694,10 @@ async def set_favorite(request: Request, server_id: int) -> RedirectResponse:
                 checks = (
                     await session.scalars(
                         sa.select(ServerCheck)
-                        .where(ServerCheck.server_id == server_id, ServerCheck.kind == "ssh")
+                        .where(
+                            ServerCheck.server_id == server_id,
+                            ServerCheck.kind.in_(("ssh", "inventory")),
+                        )
                         .order_by(ServerCheck.id.desc())
                     )
                 ).all()

@@ -433,7 +433,7 @@ def test_database_schema_and_permission_defaults(harness: Harness) -> None:
     )
     assert {row["column_name"] for row in rows} == set(FLAGS)
     assert all(row["is_nullable"] == "NO" and row["column_default"] == "false" for row in rows)
-    assert harness.metadata["alembic_head"] == "0004"
+    assert harness.metadata["alembic_head"] == "0005"
 
 
 def test_independent_sessions_and_live_browser_permissions(harness: Harness) -> None:
@@ -541,6 +541,11 @@ def test_inventory_sqladmin_and_browser(harness: Harness) -> None:
         302,
     )
     harness.admin_post(
+        "/sadm/tag/create",
+        {"name": "critical", "servers": str(server_id), "save": "Save"},
+        302,
+    )
+    harness.admin_post(
         "/sadm/server-domain/create",
         {"name": "Web.Example.Test.", "server": str(server_id), "save": "Save"},
         302,
@@ -592,8 +597,12 @@ def test_inventory_sqladmin_and_browser(harness: Harness) -> None:
         assert (
             result.status_code == 200 and "192.0.2.5" in result.text and "Production" in result.text
         )
+        tagged = browser.get("/servers", params={"tag": "critical", "provider": provider_id})
+        assert tagged.status_code == 200 and "server-test" in tagged.text
+        assert "No domains" not in tagged.text
         detail = browser.get(f"/servers/{server_id}")
         assert detail.status_code == 200 and "Database" in detail.text
+        assert "Monitoring" in detail.text and "Running containers" in detail.text
         assert browser.post(f"/servers/{server_id}/check").status_code == 403
         harness.update_account(account, ("can_access_admin",))
         assert browser.get(f"/servers/{server_id}").status_code == 403

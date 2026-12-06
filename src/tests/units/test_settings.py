@@ -181,3 +181,17 @@ def test_task_settings_read_dotenv_and_environment(
 def test_task_settings_allow_blocking_redis_reads() -> None:
     settings = get_task_settings()
     assert settings.socket_timeout_seconds is None
+
+
+def test_server_check_schedules_can_be_configured_or_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    defaults = TaskSettings()
+    assert defaults.runtime_check_cron == "*/30 * * * *"
+    assert defaults.inventory_check_cron == "0 3 * * *"
+    assert defaults.server_check_timezone == "Europe/Moscow"
+    monkeypatch.setenv("TASKIQ_RUNTIME_CHECK_CRON", "")
+    monkeypatch.setenv("TASKIQ_INVENTORY_CHECK_CRON", "0 4 * * *")
+    settings = TaskSettings()
+    assert settings.runtime_check_cron == ""
+    assert settings.inventory_check_cron == "0 4 * * *"
