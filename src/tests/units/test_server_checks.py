@@ -1,8 +1,10 @@
 """SSH collection behavior."""
 
 from pathlib import Path
+import gzip
 import logging
 import os
+import subprocess
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -48,6 +50,32 @@ def test_all_docker_images_include_size_and_creation() -> None:
     assert [item["name"] for item in result] == ["app:latest", "app:v1"]
     assert result[0]["size"] == 2048
     assert result[0]["created"] == "2026-12-01T10:00:00Z"
+
+
+def test_apt_history_reads_rotated_logs_and_ignores_failed_upgrades(tmp_path: Path) -> None:
+    (tmp_path / "history.log").write_text(
+        "Start-Date: 2026-01-04  00:00:00\nUpgrade: failed\nError: failure\n"
+        "End-Date: 2026-01-04  00:00:00\n",
+        encoding="utf-8",
+    )
+    for suffix, date in (("2", "2026-01-03"), ("10", "2026-01-01")):
+        content = f"Start-Date: {date}  00:00:00\nUpgrade: package\nEnd-Date: {date}  00:00:00\n"
+        (tmp_path / f"history.log.{suffix}.gz").write_bytes(gzip.compress(content.encode()))
+    fake_date = tmp_path / "date"
+    fake_date.write_text(
+        '#!/bin/sh\ncase "$2" in "2026-01-03"*) echo 300;; "2026-01-01"*) echo 100;; *) exit 1;; esac\n',
+        encoding="utf-8",
+    )
+    fake_date.chmod(0o755)
+    command = server_checks.COMMANDS["package_updates"].replace("/var/log/apt", str(tmp_path))
+    result = subprocess.run(
+        ["sh", "-c", command],
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == "300"
 
 
 async def test_runtime_collects_metrics_when_docker_fails(
@@ -108,6 +136,7 @@ async def test_collection_keeps_successful_sections_when_docker_fails(
             server_checks.COMMANDS["packages"]: "openssl\t1.0\tamd64\tii \n",
             server_checks.COMMANDS["updates"]: "openssl/stable 1.1 amd64\n",
             server_checks.COMMANDS["apt_checked"]: "1700000000\n",
+            server_checks.COMMANDS["package_updates"]: "1700000000\n",
         }
         if command == server_checks.COMMANDS["images"]:
             raise SSHError("sensitive remote error")
@@ -118,6 +147,7 @@ async def test_collection_keeps_successful_sections_when_docker_fails(
     assert result["available"] is True
     assert result["sections"]["os"]["PRETTY_NAME"] == "Debian 12"
     assert result["sections"]["packages"][0]["candidate"] == "1.1"
+    assert result["sections"]["packages_updated_at"] == "2023-11-14T22:13:20+00:00"
     assert result["errors"] == {"images": "Could not collect this section"}
 
 
@@ -251,6 +281,8 @@ async def test_missing_apt_timestamp_does_not_fail_collection(
     async def run(host: str, command: str, **kwargs: object) -> str:
         if command == server_checks.COMMANDS["apt_checked"]:
             return "unavailable\n"
+        if command == server_checks.COMMANDS["package_updates"]:
+            return "unavailable\n"
         if command == server_checks.COMMANDS["os"]:
             return "ID=debian\n"
         return ""
@@ -260,6 +292,7 @@ async def test_missing_apt_timestamp_does_not_fail_collection(
     assert result["errors"] == {}
     assert result["sections"]["apt_checked_at"] is None
     assert result["sections"]["apt_checked_unavailable"] is True
+    assert result["sections"]["packages_updated_at"] is None
 
 
 def test_ssh_authentication_reports_only_allowed_methods() -> None:
@@ -303,6 +336,10 @@ async def test_real_ssh_collection(app_settings_test: AppSettings, tmp_path: Pat
     assert result["sections"]["updates_known"] is True
     assert "apt_checked" not in result["errors"]
     assert "apt_checked_at" in result["sections"]
+    assert "package_updates" not in result["errors"]
+    assert "packages_updated_at" in result["sections"]
+    if os.getenv("STELLAR_TEST_SSH_REQUIRE_APT_HISTORY") == "1":
+        assert result["sections"]["packages_updated_at"] is not None
     assert "images" in result["errors"] or "images" in result["sections"]
     runtime = await server_checks.collect_server(alias, app_settings_test, runtime=True)
     assert {"load", "memory", "disk"} <= runtime["sections"].keys()

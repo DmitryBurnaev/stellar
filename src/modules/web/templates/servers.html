@@ -1,4 +1,16 @@
 {% extends "base.html" %}
+{% macro list_breadcrumbs() %}
+{% set selected_group = groups | default([]) | selectattr('id', 'equalto', group | default('') | int) | first %}
+{% set selected_provider = inventory_providers | default([]) | selectattr('id', 'equalto', provider | default('') | int) | first %}
+{% set filtered = group or provider or q or availability or (selected_tags | default([])) %}
+<nav class="server-breadcrumbs" aria-label="Breadcrumb">
+    {% if filtered %}<a href="/servers">Servers</a>{% else %}<h1 aria-current="page">Servers</h1>{% endif %}
+    {% if group %}<span class="breadcrumb-separator" aria-hidden="true">/</span>{% if provider %}<span class="breadcrumb-current">{% else %}<h1 aria-current="page">{% endif %}group: {{ 'No group' if group == '0' else (selected_group.name if selected_group else 'Unknown') }}{% if provider %}</span>{% else %}</h1>{% endif %}{% endif %}
+    {% if provider %}<span class="breadcrumb-separator" aria-hidden="true">/</span><h1 aria-current="page">provider: {{ selected_provider.name if selected_provider else 'Unknown' }}</h1>{% endif %}
+    {% if filtered and not group and not provider %}<span class="breadcrumb-separator" aria-hidden="true">/</span><h1 aria-current="page">Filtered</h1>{% endif %}
+</nav>
+{% endmacro %}
+{% block topbar_title %}<div id="server-list-breadcrumbs">{{ list_breadcrumbs() }}</div>{% endblock %}
 {% macro check_badge(protocol, state, checked_at=none) -%}
 {% set labels = {
     'succeeded': 'Reachable' if protocol == 'SSH' else 'Complete',
@@ -11,8 +23,8 @@
 <span tabindex="0" class="server-check-badge server-check-badge-{{ tone }}" aria-label="{{ description }}" title="{{ description }}" data-tooltip="{{ description }}">{{ protocol }}</span>
 {%- endmacro %}
 {% block content %}
+<template data-list-breadcrumb>{{ list_breadcrumbs() }}</template>
 <section class="page-heading servers-heading">
-    <h1>Servers</h1>
     <div class="servers-actions">
         {% set filter_count = (1 if q else 0) + (1 if group else 0) + (1 if availability else 0) + (1 if provider else 0) + (selected_tags | default([]) | length) %}
         <button class="btn btn-outline-primary" type="button" data-open-drawer="server-filters">Filters{% if filter_count %} · {{ filter_count }}{% endif %}</button>
@@ -69,9 +81,10 @@
     {% else %}
         {% set server, ssh_status, tcp_status, udp_status, checked_at, port_count = row %}
     {% endif %}
+    {% set update = (server_updates | default({})).get(server.id) %}
     {% set port_warning = port_count is not none and port_count > port_warning_threshold %}
-    {% set checks_complete = ssh_status == tcp_status == udp_status == 'succeeded' and not port_warning %}
-    <article class="inventory-row {{ 'inventory-row-ok' if checks_complete else 'inventory-row-warning' }}"
+    {% set checks_complete = ssh_status == tcp_status == udp_status == 'succeeded' and not port_warning and not (update and update.stale) %}
+    <article class="inventory-row {{ 'inventory-row-stale' if update and update.stale else ('inventory-row-ok' if checks_complete else 'inventory-row-warning') }}"
              data-server-scan="/servers/{{ server.id }}/ports/status"
              {% if legacy_row %}data-server-scan-state-unknown{% endif %}
              {% if tcp_status in pending_statuses %}data-server-scan-pending{% endif %}
@@ -86,6 +99,7 @@
                 {{ check_badge('SSH', ssh_status, checked_at) }}
                 {{ check_badge('TCP', tcp_status, (port_dates | default({})).get(server.id)) }}
                 {{ check_badge('UDP', udp_status, (port_dates | default({})).get(server.id)) }}
+                {% if update %}<span class="server-check-badge {{ 'server-check-badge-issue' if update.stale else ('server-check-badge-ok' if update.updated_at else 'server-check-badge-unknown') }}" title="{{ update.source or 'Update time unknown' }}">{% if update.updated_at %}⏳ {{ update.updated_at | moscow_datetime }} МСК{% else %}No updates{% endif %}</span>{% endif %}
             </div>
             {% if port_warning %}<p><span class="port-warning">Warning: {{ port_count }} open ports (limit: {{ port_warning_threshold }})</span></p>{% endif %}
             {% set progress = scan_progress.get(server.id, {}) if scan_progress is defined else {} %}

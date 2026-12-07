@@ -87,6 +87,14 @@ Server names are independent of SSH aliases and can be edited in SQLAdmin.
 Local tags are managed in SQLAdmin; server filters also include provider tags,
 respecting any manual provider tag override.
 
+`UPDATE_WARNING_DAYS` controls when the last known server update is marked as
+overdue. The default is 30 days; an unknown update time is displayed separately.
+Stellar uses the newer of the manually entered date and the most recent
+completed APT package upgrade found in the accessible APT history, including
+rotated gzip logs. Updating only the APT index does not count as a package
+upgrade. A missing, inaccessible, or rotated-away history can leave the
+automatic update time unknown; updates performed outside APT are not detected.
+
 The Taskiq scheduler runs the lightweight SSH runtime check every 30 minutes
 and the package and Docker image inventory daily at 03:00 Moscow time. Configure
 `TASKIQ_RUNTIME_CHECK_CRON` and `TASKIQ_INVENTORY_CHECK_CRON` to change the

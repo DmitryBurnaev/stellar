@@ -27,6 +27,7 @@ from src.db.models import (
 from src.db import session as db_session
 from src.modules import tasks
 from src.modules.port_scanner import SCANNER
+from src.modules.update_status import update_status
 from src.utils import format_moscow_datetime
 from src.modules.web.auth import (
     authenticate_web_user,
@@ -156,6 +157,21 @@ def latest_port_result() -> Any:
             ServerCheck.result["scanner"].as_string() == SCANNER,
         )
         .order_by(ServerCheck.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+
+
+def latest_package_update() -> Any:
+    value = ServerCheck.result["sections"]["packages_updated_at"].as_string()
+    return (
+        sa.select(value)
+        .where(
+            ServerCheck.server_id == Server.id,
+            ServerCheck.kind.in_(("ssh", "inventory")),
+            value.is_not(None),
+        )
+        .order_by(value.desc())
         .limit(1)
         .scalar_subquery()
     )
@@ -367,7 +383,7 @@ async def server_list(
     ssh_check = aliased(ServerCheck)
     port_check = aliased(ServerCheck)
     statement = (
-        sa.select(Server, ssh_check, port_check, latest_port_result())
+        sa.select(Server, ssh_check, port_check, latest_port_result(), latest_package_update())
         .outerjoin_from(Server, ssh_check, ssh_check.id == latest_check_id("ssh"))
         .outerjoin_from(Server, port_check, port_check.id == latest_check_id("ports"))
         .options(
@@ -428,9 +444,10 @@ async def server_list(
     servers: list[ServerListRow] = []
     scan_progress: dict[int, dict[str, Any]] = {}
     port_dates: dict[int, Any] = {}
+    server_updates: dict[int, Any] = {}
     selected_tags = [value for value in request.query_params.getlist("tag") if value]
     available_tags: set[str] = set(selected_tags)
-    for server, ssh, ports, last_port_result in rows:
+    for server, ssh, ports, last_port_result, automatic_update in rows:
         effective_provider_tags = (
             [tag.strip() for tag in server.provider_tags_override.split(",") if tag.strip()]
             if server.provider_tags_override is not None
@@ -440,6 +457,9 @@ async def server_list(
         available_tags.update(effective_tags)
         if not set(selected_tags).issubset(effective_tags):
             continue
+        server_updates[server.id] = update_status(
+            server.last_updated_at, automatic_update, request.app.settings.update_warning_days
+        )
         if ssh is not None:
             tasks.refresh_status(ssh)
         if ports is not None:
@@ -472,6 +492,7 @@ async def server_list(
             "selected_tags": selected_tags,
             "available_tags": sorted(available_tags),
             "port_dates": port_dates,
+            "server_updates": server_updates,
             "scan_progress": scan_progress,
             "q": q,
             "group": group,
@@ -541,6 +562,7 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
                 selectinload(Server.groups),
                 selectinload(Server.domains),
                 selectinload(Server.applications),
+                selectinload(Server.tags),
             )
         )
         server = (await session.scalars(statement)).first()
@@ -583,6 +605,22 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
     if ssh_connection.get("alias") != server.ssh_alias:
         ssh_connection = {}
     latest_scan = next((item for item in checks if item.kind == "ports"), None)
+    tcp_status, udp_status = port_check_states(server, latest_scan)
+    automatic_update = max(
+        (
+            item.result["sections"]["packages_updated_at"]
+            for item in checks
+            if item.kind in ("ssh", "inventory")
+            and item.result
+            and (item.result.get("sections") or {}).get("packages_updated_at")
+        ),
+        default=None,
+    )
+    provider_tags = (
+        [tag.strip() for tag in server.provider_tags_override.split(",") if tag.strip()]
+        if server.provider_tags_override is not None
+        else (server.provider_data or {}).get("tags", []) or []
+    )
     completed_scans = [
         item for item in checks if item.kind == "ports" and item.status == "succeeded"
     ]
@@ -603,6 +641,12 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
             "latest_inventory": latest_inventory,
             "ssh_connection": ssh_connection,
             "latest_scan": latest_scan,
+            "tcp_status": tcp_status,
+            "udp_status": udp_status,
+            "server_tags": sorted({tag.name for tag in server.tags} | set(provider_tags)),
+            "server_update": update_status(
+                server.last_updated_at, automatic_update, request.app.settings.update_warning_days
+            ),
             "successful_scan": successful_scan,
             "previous_scan_needs_confirmation": bool(completed_scans and not successful_scan),
             "port_scanner": SCANNER,

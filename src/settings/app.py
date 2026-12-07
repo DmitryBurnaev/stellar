@@ -58,6 +58,7 @@ class AppSettings(BaseSettings):
     ssh_connect_timeout: int = Field(default=15, gt=0)
     ssh_command_timeout: int = Field(default=40, gt=0)
     open_ports_warning_threshold: int = Field(default=20, ge=0, le=65535)
+    update_warning_days: int = Field(default=30, ge=0)
     provider_encryption_key: SecretStr | None = None
     admin: AdminSettings = Field(default_factory=AdminSettings)
     web: WebSettings = Field(default_factory=WebSettings)

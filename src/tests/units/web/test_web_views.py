@@ -182,11 +182,19 @@ def test_scan_template_formats_progress_and_completed_results() -> None:
         favorites=set(),
         missing_favorites=[],
         feature_access={"can_run_server_checks": True},
-        return_query="",
+        return_query="q=example&group=2",
         navigation=[],
     )
     assert "21 фев 2026 10:21 МСК" in rendered
-    assert "<h1>example</h1>" in rendered
+    assert 'aria-current="page" title="example">example</h1>' in rendered
+    assert 'aria-label="Breadcrumb"' in rendered
+    assert 'class="server-tags"' not in rendered
+    assert "No tags" not in rendered
+    assert 'class="overview-status-issue"' in rendered
+    assert rendered.index('class="server-overview-actions"') < rendered.index(
+        'class="server-overview-status"'
+    )
+    assert 'href="/servers?q=example&amp;group=2"' in rendered
     assert "<dt>IP address</dt><dd>192.0.2.1</dd>" in rendered
     assert "<dt>Closed</dt><dd>6</dd>" in rendered
     assert "<dt>Filtered or timed out</dt><dd>2</dd>" in rendered
@@ -407,7 +415,8 @@ def test_server_summary_keeps_raw_provider_data_separate_from_overrides(
     assert ">Summary</h2>" in rendered
     assert ">Server information</h3>" in rendered
     assert ">Monitoring</h3>" in rendered
-    assert 'id="provider-data"' in rendered
+    assert 'id="panel-provider" role="tabpanel"' in rendered
+    assert 'data-tab="provider">Provider data</button>' in rendered
     assert ("No provider data available." in rendered) is (not with_provider_data)
     if with_provider_data:
         assert "<dd>effective name</dd>" in rendered
