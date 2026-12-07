@@ -1,4 +1,14 @@
 {% extends "base.html" %}
+{% block topbar_title %}
+<nav class="server-breadcrumbs" aria-label="Breadcrumb">
+    <a href="/" aria-label="Home">{{ icon_dashboard("icon") }}<span>Home</span></a>
+    <span class="breadcrumb-separator" aria-hidden="true">/</span>
+    <a href="/servers{% if return_query %}?{{ return_query }}{% endif %}">{{ icon_activity("icon") }}<span>Servers</span></a>
+    <span class="breadcrumb-separator" aria-hidden="true">/</span>
+    <h1 aria-current="page" title="{{ server.name or server.ssh_alias }}">{{ server.name or server.ssh_alias }}</h1>
+</nav>
+{% endblock %}
+{% block page_container_class %}server-detail-container{% endblock %}
 {% macro component(item, kind) %}
 <li class="component-row" data-component="{{ item.name | lower }}">
     <span><strong>{{ item.name }}</strong> <span class="muted">{% if kind == 'package' %}{{ item.version }}{% if item.candidate %} → {{ item.candidate }} available{% elif not sections.updates_known %} · update status unknown{% endif %}{% else %}{{ item.id }}{% if item.digests %} · {{ item.digests | join(', ') }}{% endif %}{% endif %}</span></span>
@@ -12,11 +22,36 @@
 <li class="port-service"><span class="port-service-number">{{ port }}/{{ protocol }}</span> <span>{{ service }}</span></li>
 {%- endmacro %}
 {% block content %}
-<section class="page-heading"><a class="back-link" href="/servers{% if return_query %}?{{ return_query }}{% endif %}">← Servers</a><h1>{{ server.name or server.ssh_alias }}</h1><button class="btn btn-outline-primary" type="button" data-open-drawer="provider-data">Provider data</button></section>
-<dialog id="provider-data" class="server-drawer" aria-labelledby="provider-data-title"><div class="server-drawer-layout"><header class="server-drawer-header"><h2 id="provider-data-title">Provider data</h2><button class="btn-close" type="button" data-close-drawer aria-label="Close provider data"></button></header><div class="server-drawer-content">
-{% if server.provider_data %}<pre tabindex="0"><code>{{ server.provider_data | tojson(indent=2) }}</code></pre>{% if server.provider_metadata_override %}<details><summary>Metadata with overrides</summary><pre><code>{{ (server.provider_data.get('metadata') or {}) | combine_provider_overrides(server.provider_metadata_override) | tojson(indent=2) }}</code></pre></details>{% endif %}{% else %}<p>No provider data available.</p>{% endif %}</div></div></dialog>
-<section class="card inventory-card server-summary" aria-labelledby="server-summary-title">
+{% set checking = latest_ssh and latest_ssh.status in ('queued', 'running') %}
+{% set scanning = latest_scan and latest_scan.status in ('queued', 'running') %}
+{% set inventory_running = latest_inventory and latest_inventory.status in ('queued', 'running') %}
+<div class="card server-detail-panel" data-server-tabs>
+<nav class="server-tabs" role="tablist" aria-label="Server details">
+    {% for id, label in [('summary', 'Summary'), ('runtime', 'Runtime'), ('docker', 'Docker'), ('packages', 'Packages'), ('favorites', 'Favorites'), ('provider', 'Provider data'), ('history', 'History')] %}
+    <button type="button" class="server-tab{% if loop.first %} active{% endif %}" role="tab" id="tab-{{ id }}" aria-controls="panel-{{ id }}" aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ '0' if loop.first else '-1' }}" data-tab="{{ id }}">{{ label }}</button>
+    {% endfor %}
+</nav>
+<section class="server-tab-content server-summary" id="panel-summary" role="tabpanel" aria-labelledby="tab-summary" data-tab-panel="summary">
+    <div class="server-summary-header">
     <h2 id="server-summary-title">Summary</h2>
+    {% if feature_access.can_run_server_checks %}
+    <div class="server-overview-actions" aria-label="Server actions">
+        <form hx-boost="true" method="post" action="/servers/{{ server.id }}/check" data-job-form><input type="hidden" name="return_query" value="{{ return_query }}"><button class="btn btn-primary" type="submit" {% if checking %}disabled{% endif %}>Check runtime</button></form>
+        <form hx-boost="true" method="post" action="/servers/{{ server.id }}/ports" data-job-form><input type="hidden" name="return_query" value="{{ return_query }}"><button class="btn btn-outline-primary" type="submit" {% if scanning %}disabled{% endif %}>Scan ports</button></form>
+        <form hx-boost="true" method="post" action="/servers/{{ server.id }}/inventory" data-job-form><input type="hidden" name="return_query" value="{{ return_query }}"><button class="btn btn-outline-primary" type="submit" {% if inventory_running %}disabled{% endif %}>Refresh inventory</button></form>
+    </div>
+    {% endif %}
+    </div>
+    <div class="server-overview-status" aria-label="Server status">
+        {% for label, check, state in [('SSH', latest_ssh, latest_ssh.status if latest_ssh else 'missing'), ('TCP', latest_scan, tcp_status | default('missing')), ('UDP', latest_scan, udp_status | default('missing')), ('Inventory', latest_inventory, latest_inventory.status if latest_inventory else 'missing')] %}
+        <div class="overview-status-{{ 'ok' if state == 'succeeded' else ('pending' if state in ('queued', 'running') else 'issue') }}"><span class="muted">{{ label }}</span><strong>{{ state | capitalize if state != 'missing' else 'Not checked' }}</strong>{% if check %}<small>{{ (check.finished_at or check.started_at) | moscow_datetime }} МСК</small>{% if label == 'TCP' and scanning and check.result %}<small>{{ check.result.get('checked', 0) }} / {{ check.result.get('total', 65535) }} ports checked</small><progress value="{{ check.result.get('checked', 0) }}" max="{{ check.result.get('total', 65535) }}" aria-label="TCP ports checked"></progress>{% endif %}{% endif %}</div>
+        {% endfor %}
+        {% if server_update is defined %}<div class="overview-status-{{ 'issue' if server_update.stale else ('ok' if server_update.updated_at else 'unknown') }}"><span class="muted">Last update</span><strong>{{ (server_update.updated_at | moscow_datetime ~ ' МСК') if server_update.updated_at else 'Unknown' }}</strong>{% if server_update.source %}<small>{{ server_update.source }}</small>{% endif %}</div>{% endif %}
+    </div>
+    {% if latest_ssh and latest_ssh.error %}<p class="form-alert" role="alert">{{ latest_ssh.error }}</p>{% endif %}
+    {% if latest_scan and latest_scan.error %}<p class="form-alert" role="alert">{{ latest_scan.error }}</p>{% endif %}
+    {% if latest_inventory and latest_inventory.error %}<p class="form-alert" role="alert">{{ latest_inventory.error }}</p>{% endif %}
+    {% if server_tags %}<div class="server-tags"><span class="muted">Tags</span>{% for tag in server_tags %}<span class="badge bg-blue-lt">{{ tag }}</span>{% endfor %}</div>{% endif %}
     <div class="server-summary-grid">
         <div>
             <h3>Server information</h3>
@@ -45,9 +80,8 @@
         </div>
     </div>
 </section>
-<section class="card inventory-card runtime-group" aria-label="Runtime">
-{% set checking = latest_ssh and latest_ssh.status in ('queued', 'running') %}
-<section id="server-check-panel" class="server-check" data-server-events-url="/servers/{{ server.id }}/events" {% if checking %}data-job-status-url="/servers/{{ server.id }}/check/status"{% endif %}><div class="section-header"><h2>Runtime</h2>{% if feature_access.can_run_server_checks %}<form hx-boost="true" hx-target="#server-check-panel" hx-select="#server-check-panel" hx-swap="outerHTML" method="post" action="/servers/{{ server.id }}/check" data-job-form><input type="hidden" name="return_query" value="{{ return_query }}"><button class="btn btn-primary primary-button" type="submit" {% if checking %}disabled{% endif %}>Check runtime</button></form>{% endif %}</div>
+<section class="server-tab-content runtime-group" id="panel-runtime" role="tabpanel" aria-labelledby="tab-runtime" data-tab-panel="runtime" hidden>
+<section id="server-check-panel" class="server-check" data-server-events-url="/servers/{{ server.id }}/events" {% if checking %}data-job-status-url="/servers/{{ server.id }}/check/status"{% endif %}><div class="section-header"><h2>Runtime</h2></div>
 <div class="server-check-content" aria-live="polite">
 <p><code>SSH {{ server.ssh_alias }}{% if ssh_connection %} · {{ ssh_connection.get('user', 'Unknown') }}@{{ ssh_connection.get('hostname', 'Unknown') }}:{{ ssh_connection.get('port', 'Unknown') }}{% endif %}</code></p>
 <div class="runtime-timeline">
@@ -56,17 +90,10 @@
 </div>
 </div>
 </section>
-{% set scanning = latest_scan and latest_scan.status in ('queued', 'running') %}
 <section class="port-scan" aria-labelledby="port-scan-title"
          {% if scanning %}data-job-status-url="/servers/{{ server.id }}/ports/status"{% endif %}>
     <div class="section-header">
         <h3 id="port-scan-title">TCP and UDP ports</h3>
-        {% if feature_access.can_run_server_checks %}
-        <form hx-boost="true" method="post" action="/servers/{{ server.id }}/ports" data-job-form>
-            <input type="hidden" name="return_query" value="{{ return_query }}">
-            <button class="btn btn-primary primary-button" type="submit" {% if scanning %}disabled{% endif %}>Scan ports</button>
-        </form>
-        {% endif %}
     </div>
 
     {% if latest_scan %}
@@ -155,11 +182,16 @@
     <p class="muted">Probes run from this Stellar host.</p>
 </section>
 </section>
-<section class="card inventory-card"><h2>Favorites</h2><ul class="component-list">{% for item in sections.packages or [] %}{% if ('package', item.name) in favorites %}{{ component(item, 'package') }}{% endif %}{% endfor %}{% for item in sections.images or [] %}{% if ('image', item.name) in favorites %}{{ component(item, 'image') }}{% endif %}{% endfor %}{% for kind, name in missing_favorites %}<li class="component-row"><span><strong>{{ name }}</strong> <span class="muted">Not in the latest collected {{ 'packages' if kind == 'package' else 'images' }}</span></span>{% if feature_access.can_manage_inventory %}<form hx-boost="true" method="post" action="/servers/{{ server.id }}/favorites"><input type="hidden" name="return_query" value="{{ return_query }}"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="name" value="{{ name }}"><input type="hidden" name="favorite" value="0"><button class="btn btn-link text-button" type="submit">Remove from favorites</button></form>{% endif %}</li>{% endfor %}{% if not favorites %}<li>No favorites yet.</li>{% endif %}</ul><p class="muted">Packages collected {{ (section_dates.packages | moscow_datetime ~ ' МСК') if section_dates.packages else 'never' }} · Images collected {{ (section_dates.images | moscow_datetime ~ ' МСК') if section_dates.images else 'never' }}</p></section>
-<section class="card inventory-card"><div class="section-header"><h2>Docker</h2>{% if feature_access.can_run_server_checks %}<form hx-boost="true" method="post" action="/servers/{{ server.id }}/inventory"><input type="hidden" name="return_query" value="{{ return_query }}"><button class="btn btn-outline-primary" type="submit" {% if latest_inventory and latest_inventory.status in ('queued', 'running') %}disabled{% endif %}>Refresh inventory</button></form>{% endif %}</div>
+<section class="server-tab-content" id="panel-favorites" role="tabpanel" aria-labelledby="tab-favorites" data-tab-panel="favorites" hidden><h2>Favorites</h2><ul class="component-list">{% for item in sections.packages or [] %}{% if ('package', item.name) in favorites %}{{ component(item, 'package') }}{% endif %}{% endfor %}{% for item in sections.images or [] %}{% if ('image', item.name) in favorites %}{{ component(item, 'image') }}{% endif %}{% endfor %}{% for kind, name in missing_favorites %}<li class="component-row"><span><strong>{{ name }}</strong> <span class="muted">Not in the latest collected {{ 'packages' if kind == 'package' else 'images' }}</span></span>{% if feature_access.can_manage_inventory %}<form hx-boost="true" method="post" action="/servers/{{ server.id }}/favorites"><input type="hidden" name="return_query" value="{{ return_query }}"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="name" value="{{ name }}"><input type="hidden" name="favorite" value="0"><button class="btn btn-link text-button" type="submit">Remove from favorites</button></form>{% endif %}</li>{% endfor %}{% if not favorites %}<li>No favorites yet.</li>{% endif %}</ul><p class="muted">Packages collected {{ (section_dates.packages | moscow_datetime ~ ' МСК') if section_dates.packages else 'never' }} · Images collected {{ (section_dates.images | moscow_datetime ~ ' МСК') if section_dates.images else 'never' }}</p></section>
+<section class="server-tab-content" id="panel-docker" role="tabpanel" aria-labelledby="tab-docker" data-tab-panel="docker" hidden><div class="section-header"><h2>Docker</h2></div>
 {% if latest_inventory %}<p>Inventory: {{ latest_inventory.status }} · {{ (latest_inventory.finished_at or latest_inventory.started_at) | moscow_datetime }} МСК</p>{% if latest_inventory.error %}<p class="form-alert">{{ latest_inventory.error }}</p>{% endif %}{% if latest_inventory.result and latest_inventory.result.errors %}<ul>{% for section, error in latest_inventory.result.errors.items() %}<li>{{ section }}: {{ error }}</li>{% endfor %}</ul>{% endif %}{% endif %}
 <h3>Running containers</h3><div class="table-responsive"><table class="table"><thead><tr><th>Name</th><th>Image</th><th>Ports</th><th>Uptime</th></tr></thead><tbody>{% for item in sections.containers or [] %}<tr><td>{{ item.name }}</td><td>{{ item.image }}</td><td>{{ item.ports or '—' }}</td><td>{{ item.uptime }}</td></tr>{% else %}<tr><td colspan="4">{{ 'No running containers' if sections.containers is defined else 'Not collected' }}</td></tr>{% endfor %}</tbody></table></div>
 <h3>Images</h3><div class="table-responsive"><table class="table"><thead><tr><th>Name</th><th>Created</th><th>Size</th><th></th></tr></thead><tbody>{% for item in sections.images or [] %}<tr><td>{{ item.name }}</td><td>{{ item.get('created') | image_datetime }}</td><td>{{ item.get('size') | human_bytes }}</td><td>{% if feature_access.can_manage_inventory %}<form hx-boost="true" method="post" action="/servers/{{ server.id }}/favorites"><input type="hidden" name="return_query" value="{{ return_query }}"><input type="hidden" name="kind" value="image"><input type="hidden" name="name" value="{{ item.name }}"><input type="hidden" name="favorite" value="{{ '0' if ('image', item.name) in favorites else '1' }}"><button class="btn btn-link text-button">{{ 'Remove favorite' if ('image', item.name) in favorites else 'Favorite' }}</button></form>{% endif %}</td></tr>{% else %}<tr><td colspan="4">No images collected</td></tr>{% endfor %}</tbody></table></div></section>
-<details class="card inventory-card"><summary>Packages · {{ (sections.packages or []) | length }}</summary><label class="component-search">Find packages <input type="search" data-component-search></label><ul class="component-list compact-packages">{% for item in sections.packages or [] %}{{ component(item, 'package') }}{% else %}<li>No data collected.</li>{% endfor %}</ul></details>
-<section class="card inventory-card"><h2>Recent operations</h2><ul class="history-list">{% for check in checks %}<li>{{ check.started_at | moscow_datetime }} МСК · {{ 'Server check' if check.kind == 'ssh' else 'Port scan' }} · {{ check.status }}</li>{% else %}<li>No operations yet.</li>{% endfor %}</ul></section>
+<section class="server-tab-content" id="panel-packages" role="tabpanel" aria-labelledby="tab-packages" data-tab-panel="packages" hidden><h2>Packages · {{ (sections.packages or []) | length }}</h2><label class="component-search">Find packages <input type="search" data-component-search></label><ul class="component-list compact-packages">{% for item in sections.packages or [] %}{{ component(item, 'package') }}{% else %}<li>No data collected.</li>{% endfor %}</ul></section>
+<section class="server-tab-content provider-data" id="panel-provider" role="tabpanel" aria-labelledby="tab-provider" data-tab-panel="provider" hidden>
+<h2>Provider data</h2>
+{% if server.provider_data %}<pre tabindex="0" aria-label="Raw provider data"><code>{{ server.provider_data | tojson(indent=2) }}</code></pre>{% if server.provider_metadata_override %}<details><summary>Metadata with overrides</summary><pre aria-label="Provider metadata with overrides"><code>{{ (server.provider_data.get('metadata') or {}) | combine_provider_overrides(server.provider_metadata_override) | tojson(indent=2) }}</code></pre></details>{% endif %}{% else %}<p class="muted">No provider data available.</p>{% endif %}
+</section>
+<section class="server-tab-content" id="panel-history" role="tabpanel" aria-labelledby="tab-history" data-tab-panel="history" hidden><h2>Recent operations</h2><ul class="history-list">{% for check in checks %}<li>{{ check.started_at | moscow_datetime }} МСК · {{ 'Server check' if check.kind == 'ssh' else ('Inventory' if check.kind == 'inventory' else 'Port scan') }} · {{ check.status }}</li>{% else %}<li>No operations yet.</li>{% endfor %}</ul></section>
+</div>
 {% endblock %}

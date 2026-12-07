@@ -29,6 +29,19 @@ COMMANDS = {
         "LC_ALL=C stat -c %Y /var/lib/apt/periodic/update-success-stamp; "
         "else printf 'unavailable\\n'; fi"
     ),
+    "package_updates": (
+        "set -e; latest=0; "
+        "for file in /var/log/apt/history.log /var/log/apt/history.log.[0-9]*; do "
+        '[ -e "$file" ] || continue; '
+        'if [ ! -r "$file" ]; then printf "APT history: permission denied\\n" >&2; exit 1; fi; '
+        'case "$file" in *.gz) history=$(gzip -cd -- "$file") ;; *) history=$(cat -- "$file") ;; esac; '
+        "stamp=$(printf '%s\\n' \"$history\" | awk "
+        "'/^Start-Date:/{upgrade=0; failed=0} /^Upgrade:/{upgrade=1} /^Error:/{failed=1} "
+        "/^End-Date:/ && upgrade && !failed {last=substr($0,11)} END {if (last) print last}'); "
+        'if [ -n "$stamp" ]; then epoch=$(LC_ALL=C date -d "$stamp" +%s); '
+        '[ "$epoch" -le "$latest" ] || latest=$epoch; fi; done; '
+        '[ "$latest" -eq 0 ] && printf "unavailable\\n" || printf "%s\\n" "$latest"'
+    ),
     "images": "set -e; images=$(docker ps -a --format '{{.Image}}'); [ -n \"$images\" ] || exit 0; printf '%s\\n' \"$images\" | sort -u | while IFS= read -r image; do printf '%s\\t' \"$image\"; docker image inspect --format '{{json .Id}}\t{{json .RepoDigests}}' \"$image\"; done",
 }
 COMMANDS["images"] = (
@@ -204,6 +217,16 @@ async def collect_server(
                 sections["apt_checked_unavailable"] = False
             except (ValueError, OverflowError, OSError):
                 result["errors"]["apt_checked"] = "Invalid APT index timestamp"
+    if "package_updates" in output:
+        if output["package_updates"].strip() == "unavailable":
+            sections["packages_updated_at"] = None
+        else:
+            try:
+                sections["packages_updated_at"] = datetime.fromtimestamp(
+                    int(output["package_updates"].strip()), UTC
+                ).isoformat()
+            except (ValueError, OverflowError, OSError):
+                result["errors"]["package_updates"] = "Invalid package update timestamp"
     if "images" in output:
         try:
             sections["images"] = parse_images(output["images"])
