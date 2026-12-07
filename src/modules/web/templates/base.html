@@ -55,7 +55,7 @@
                     <button id="sidebar-open" class="icon-button mobile-only" type="button" aria-label="Open navigation">
                         {{ icon_menu("icon") }}
                     </button>
-                    <span>{{ title }}</span>
+                    {% block topbar_title %}<span>{{ title }}</span>{% endblock %}
                 </div>
 
                 {% if current_user %}
@@ -80,7 +80,7 @@
             </header>
 
             <main class="main-content pattern-bg">
-                <div id="page-content" class="page-container" hx-target="#page-content" hx-select="#page-content" hx-swap="outerHTML" hx-disabled-elt="find button">
+                <div id="page-content" class="page-container {% block page_container_class %}{% endblock %}" hx-target="#page-content" hx-select="#page-content" hx-swap="outerHTML" hx-disabled-elt="find button">
                     {% block content %}{% endblock %}
                 </div>
             </main>

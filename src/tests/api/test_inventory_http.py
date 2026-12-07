@@ -104,7 +104,7 @@ async def test_server_filters_combine_local_and_provider_tags(
         other = Server(name="other", ssh_alias="other", provider=provider)
         session.add_all([server, other])
         await session.commit()
-        provider_id, group_id = provider.id, group.id
+        provider_id, group_id, server_id = provider.id, group.id, server.id
     user = User(username="admin", password="unused", is_active=True, is_admin=True)
     monkeypatch.setattr(auth, "get_current_web_user", AsyncMock(return_value=user))
     async with httpx.AsyncClient(
@@ -123,8 +123,18 @@ async def test_server_filters_combine_local_and_provider_tags(
         assert ">friendly</a>" in response.text
         assert ">other</a>" not in response.text
         assert "No domains" not in response.text
+        assert 'href="/servers">Servers</a>' in response.text
+        assert "group: Production" in response.text
+        assert "provider: Provider" in response.text
+        assert ">No updates</span>" in response.text
         excluded = await client.get("/servers", params=[("tag", "old")])
         assert ">friendly</a>" not in excluded.text
+        detail = await client.get(f"/servers/{server_id}")
+        assert detail.status_code == 200
+        assert 'role="tablist"' in detail.text
+        assert 'data-tab-panel="summary"' in detail.text
+        assert ">local</span>" in detail.text and ">remote</span>" in detail.text
+        assert ">old</span>" not in detail.text
 
 
 @pytest.mark.postgresql
@@ -144,6 +154,65 @@ async def test_runtime_and_inventory_jobs_are_independently_deduplicated(
     async with inventory_database() as session:
         kinds = (await session.scalars(sa.select(ServerCheck.kind))).all()
         assert sorted(kinds) == ["inventory", "ssh"]
+
+
+@pytest.mark.postgresql
+async def test_last_update_is_consistent_between_list_and_detail(
+    inventory_database: async_sessionmaker, test_app: StellarAPP, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with inventory_database() as session:
+        provider = Provider(name="Updates")
+        server = Server(
+            name="Old server",
+            ssh_alias="old",
+            provider=provider,
+            last_updated_at=utcnow() - timedelta(days=40),
+        )
+        session.add(server)
+        await session.flush()
+        session.add(
+            ServerCheck(
+                server_id=server.id,
+                kind="inventory",
+                status="succeeded",
+                result={
+                    "sections": {"packages_updated_at": (utcnow() - timedelta(days=45)).isoformat()}
+                },
+            )
+        )
+        await session.commit()
+        server_id = server.id
+    user = User(username="admin", password="unused", is_active=True, is_admin=True)
+    monkeypatch.setattr(auth, "get_current_web_user", AsyncMock(return_value=user))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=test_app), base_url="https://testserver"
+    ) as client:
+        server_list = await client.get("/servers")
+        assert "inventory-row-stale" in server_list.text
+        assert "server-check-badge-issue" in server_list.text
+        detail = await client.get(f"/servers/{server_id}")
+        assert 'overview-status-issue"><span class="muted">Last update' in detail.text
+        assert "Manual</small>" in detail.text
+        async with inventory_database() as session:
+            session.add(
+                ServerCheck(
+                    server_id=server_id,
+                    kind="inventory",
+                    status="succeeded",
+                    result={
+                        "sections": {
+                            "packages_updated_at": (utcnow() - timedelta(days=5)).isoformat()
+                        }
+                    },
+                )
+            )
+            await session.commit()
+        server_list = await client.get("/servers")
+        assert "inventory-row-stale" not in server_list.text
+        assert 'server-check-badge-ok" title="Automatic">⏳ ' in server_list.text
+        detail = await client.get(f"/servers/{server_id}")
+        assert 'overview-status-ok"><span class="muted">Last update' in detail.text
+        assert "Automatic</small>" in detail.text
 
 
 @pytest.mark.postgresql
@@ -421,7 +490,7 @@ async def test_inventory_permissions_checks_and_favorites(
         assert result["status"] == "succeeded" and result["open_tcp_ports"] == [22, 443]
         detail = await client.get(f"/servers/{server_id}")
         assert detail.status_code == 200
-        assert "<h1>example</h1>" in detail.text
+        assert 'aria-current="page" title="example">example</h1>' in detail.text
         assert "Debian" in detail.text and "curl" in detail.text and "443" in detail.text
         assert "<dt>TCP handshake only</dt><dd>99</dd>" in detail.text
         assert "53/udp" in detail.text and "<dt>Open or filtered</dt><dd>1</dd>" in detail.text
