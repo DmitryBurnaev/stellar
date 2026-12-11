@@ -576,6 +576,84 @@ async def test_inventory_permissions_checks_and_favorites(
 
 
 @pytest.mark.postgresql
+async def test_digitalocean_telemetry_survives_ssh_failure(
+    inventory_database: async_sessionmaker,
+    test_app: StellarAPP,
+    monkeypatch: pytest.MonkeyPatch,
+    publish_check: AsyncMock,
+) -> None:
+    key = Fernet.generate_key().decode()
+    test_app.settings.provider_encryption_key = SecretStr(key)
+    async with inventory_database() as session:
+        provider = Provider(
+            name="DO",
+            provider_type="digitalocean",
+            encrypted_token=encrypt_token("secret-token", key),
+        )
+        server = Server(ssh_alias="example", external_id="42", provider=provider)
+        session.add(server)
+        await session.flush()
+        check = ServerCheck(server_id=server.id, kind="ssh", status="queued")
+        session.add(check)
+        await session.commit()
+        server_id, check_id = server.id, check.id
+    sampled_at = (utcnow() - timedelta(minutes=2)).isoformat()
+    telemetry = {
+        "status": "active",
+        "checked_at": sampled_at,
+        "measurements": {"cpu": {"value": 25.0, "sampled_at": sampled_at}},
+        "errors": {},
+    }
+    fetch = AsyncMock(return_value=telemetry)
+    monkeypatch.setattr(tasks, "fetch_droplet_telemetry", fetch)
+    monkeypatch.setattr(tasks, "get_app_settings", lambda: test_app.settings)
+    monkeypatch.setattr(tasks, "collect_server", AsyncMock(side_effect=SSHError("ssh unavailable")))
+    user = User(username="monitor", password="unused", is_active=True, can_view_inventory=True)
+    monkeypatch.setattr(auth, "get_current_web_user", AsyncMock(return_value=user))
+    await tasks.run_server_check(check_id)
+    fetch.assert_awaited_once_with("42", "secret-token")
+    async with inventory_database() as session:
+        check = await session.get(ServerCheck, check_id)
+        assert check is not None and check.status == "failed"
+        assert check.result is not None and check.result["provider_telemetry"]["status"] == "active"
+        assert "secret-token" not in repr(check.result)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=test_app),
+        base_url="https://testserver",
+        headers={"Origin": "https://testserver"},
+    ) as client:
+        response = await client.get(f"/servers/{server_id}")
+        assert response.status_code == 200
+        assert ">Check failed</span>" in response.text and ">Active</span>" in response.text
+        assert (
+            "25.0%" in response.text
+            and 'value="25.0" aria-labelledby="monitoring-cpu"' in response.text
+        )
+        assert "Check runtime</button>" not in response.text
+        assert "secret-token" not in response.text
+        assert (await client.post(f"/servers/{server_id}/check")).status_code == 403
+        user.can_run_server_checks = True
+        fetch.return_value = {"errors": {"status": "DigitalOcean API access denied (HTTP 403)."}}
+        monkeypatch.setattr(
+            tasks,
+            "collect_server",
+            AsyncMock(
+                return_value={
+                    "available": True,
+                    "sections": {"cpu": 38.0},
+                    "errors": {},
+                }
+            ),
+        )
+        assert (await client.post(f"/servers/{server_id}/check")).status_code == 303
+        await tasks.run_server_check(publish_check.await_args_list[-1].args[0])
+        updated = (await client.get(f"/servers/{server_id}")).text
+        assert ">Reachable</span>" in updated and ">Active</span>" in updated
+        assert "38.0%" in updated and "HTTP 403" in updated
+        assert "25.0%" not in updated
+
+
+@pytest.mark.postgresql
 async def test_ssh_failure_reports_safe_reason_in_ui_and_logs(
     inventory_database: async_sessionmaker,
     test_app: StellarAPP,

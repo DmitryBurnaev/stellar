@@ -17,6 +17,7 @@ from src.db.models import Provider, ProviderSyncRun, Server, ServerCheck
 from src.modules.port_scanner import PORTS, SCANNER, scan_tcp_ports, scan_udp_ports
 from src.modules.providers import ProviderType, apply_snapshot, decrypt_token, fetch_servers
 from src.modules.server_checks import collect_server
+from src.modules.digitalocean_monitoring import fetch_droplet_telemetry
 from src.modules.ssh import SSHError, resolve_ssh_connection
 from src.modules.web.events import notify_inventory
 from src.settings import get_app_settings, get_task_settings
@@ -80,6 +81,9 @@ async def run_server_check(check_id: int) -> None:
         if server is None:
             return
         kind, alias = check.kind, server.ssh_alias
+        provider_id, external_id = server.provider_id, server.external_id
+        provider_type = server.provider.provider_type
+        encrypted_provider_token = server.provider.encrypted_token
         address = (check.result or {}).get("address")
         check.status, check.started_at = "running", utcnow()
 
@@ -123,12 +127,51 @@ async def run_server_check(check_id: int) -> None:
                     result["udp"] = udp
             elif kind in ("ssh", "inventory"):
                 app_settings = get_app_settings()
+                if kind == "ssh" and provider_type == ProviderType.DIGITALOCEAN and external_id:
+                    telemetry: dict[str, Any]
+                    if not encrypted_provider_token or not app_settings.provider_encryption_key:
+                        telemetry = {
+                            "errors": {
+                                "credentials": "Configure the DigitalOcean provider token and encryption key."
+                            }
+                        }
+                    else:
+                        try:
+                            token = decrypt_token(
+                                encrypted_provider_token,
+                                app_settings.provider_encryption_key.get_secret_value(),
+                            )
+                            telemetry = await fetch_droplet_telemetry(external_id, token)
+                            if telemetry.get("errors"):
+                                logger.warning(
+                                    "DigitalOcean telemetry incomplete: check_id=%s errors=%s",
+                                    check_id,
+                                    telemetry["errors"],
+                                )
+                        except (ValueError, OSError) as exc:
+                            logger.warning(
+                                "DigitalOcean telemetry failed: check_id=%s details=%s",
+                                check_id,
+                                failure_details(exc),
+                            )
+                            telemetry = {
+                                "errors": {
+                                    "provider": "DigitalOcean telemetry could not be collected. Check provider settings."
+                                }
+                            }
+                    result = {
+                        "provider_telemetry": {
+                            **telemetry,
+                            "provider_id": provider_id,
+                            "external_id": external_id,
+                        }
+                    }
                 if app_settings.ssh_config_file is not None:
                     try:
                         connection = await resolve_ssh_connection(
                             alias, app_settings.ssh_config_file, app_settings.ssh_connect_timeout
                         )
-                        result = {"ssh_connection": connection}
+                        result = {**(result or {}), "ssh_connection": connection}
                     except (OSError, TimeoutError, SSHError) as exc:
                         logger.warning(
                             "SSH configuration lookup failed: check_id=%s details=%s",
@@ -167,6 +210,16 @@ async def run_server_check(check_id: int) -> None:
         if check is not None and check.status == "running":
             check.status, check.error, check.finished_at = status, error, utcnow()
             if result is not None:
+                if "provider_telemetry" in result:
+                    current_server = await session.get(Server, check.server_id)
+                    if (
+                        current_server is None
+                        or current_server.provider_id != provider_id
+                        or current_server.external_id != external_id
+                        or current_server.provider.provider_type != provider_type
+                        or current_server.provider.encrypted_token != encrypted_provider_token
+                    ):
+                        result.pop("provider_telemetry", None)
                 check.result = result
     await notify_inventory()
 

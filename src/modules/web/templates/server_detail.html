@@ -42,14 +42,17 @@
     </div>
     {% endif %}
     </div>
-    <div class="server-overview-status" aria-label="Server status">
-        {% for label, check, state in [('SSH', latest_ssh, latest_ssh.status if latest_ssh else 'missing'), ('TCP', latest_scan, tcp_status | default('missing')), ('UDP', latest_scan, udp_status | default('missing')), ('Inventory', latest_inventory, latest_inventory.status if latest_inventory else 'missing')] %}
-        <div class="overview-status-{{ 'ok' if state == 'succeeded' else ('pending' if state in ('queued', 'running') else 'issue') }}"><span class="muted">{{ label }}</span><strong>{{ state | capitalize if state != 'missing' else 'Not checked' }}</strong>{% if check %}<small>{{ (check.finished_at or check.started_at) | moscow_datetime }} МСК</small>{% if label == 'TCP' and scanning and check.result %}<small>{{ check.result.get('checked', 0) }} / {{ check.result.get('total', 65535) }} ports checked</small><progress value="{{ check.result.get('checked', 0) }}" max="{{ check.result.get('total', 65535) }}" aria-label="TCP ports checked"></progress>{% endif %}{% endif %}</div>
-        {% endfor %}
+    {% include "snippets/server_monitoring.html" %}
+    <div class="server-overview-status" aria-label="Maintenance">
+        {% set state = latest_inventory.status if latest_inventory else 'missing' %}
+        <div class="overview-status-{{ 'ok' if state == 'succeeded' else ('pending' if inventory_running else 'issue') }}"><span class="muted">Inventory</span><strong>{{ state | capitalize if latest_inventory else 'Not checked' }}</strong>{% if latest_inventory %}<small>{{ (latest_inventory.finished_at or latest_inventory.started_at) | moscow_datetime }} МСК</small>{% endif %}</div>
         {% if server_update is defined %}<div class="overview-status-{{ 'issue' if server_update.stale else ('ok' if server_update.updated_at else 'unknown') }}"><span class="muted">Last update</span><strong>{{ (server_update.updated_at | moscow_datetime ~ ' МСК') if server_update.updated_at else 'Unknown' }}</strong>{% if server_update.source %}<small>{{ server_update.source }}</small>{% endif %}</div>{% endif %}
     </div>
     {% if latest_ssh and latest_ssh.error %}<p class="form-alert" role="alert">{{ latest_ssh.error }}</p>{% endif %}
     {% if latest_scan and latest_scan.error %}<p class="form-alert" role="alert">{{ latest_scan.error }}</p>{% endif %}
+    {% if scanning and latest_scan.result %}
+    <p role="status">Port scan · {{ latest_scan.result.get('checked', 0) }} / {{ latest_scan.result.get('total', 65535) }} TCP ports checked</p>
+    {% endif %}
     {% if latest_inventory and latest_inventory.error %}<p class="form-alert" role="alert">{{ latest_inventory.error }}</p>{% endif %}
     {% if server_tags %}<div class="server-tags"><span class="muted">Tags</span>{% for tag in server_tags %}<span class="badge bg-blue-lt">{{ tag }}</span>{% endfor %}</div>{% endif %}
     <div class="server-summary-grid">
@@ -66,17 +69,9 @@
                 <dt>Provider</dt><dd>{{ server.provider.name }}</dd>
                 {% if server.provider_data %}
                 <dt>Provider name</dt><dd>{{ server.provider_name_override if server.provider_name_override is not none else server.provider_data.name }}</dd>
-                <dt>Provider status</dt><dd>{{ server.provider_status_override if server.provider_status_override is not none else server.provider_data.status }}</dd>
                 <dt>Provider tags</dt><dd>{{ server.provider_tags_override if server.provider_tags_override is not none else (server.provider_data.tags | join(', ')) }}</dd>
                 {% endif %}
             </dl>
-        </div>
-        <div class="server-monitoring">
-            <h3>Monitoring</h3>
-            {% if sections.load %}<p>CPU load (1 / 5 / 15 min): <strong>{{ sections.load['values'] | join(' / ') }}</strong> · {{ sections.load.cpus }} CPUs</p>{% else %}<p>CPU load: Unknown</p>{% endif %}
-            {% if sections.memory %}<p>Memory: {{ (sections.memory.total - sections.memory.available) | human_bytes }} / {{ sections.memory.total | human_bytes }}</p><progress value="{{ sections.memory.total - sections.memory.available }}" max="{{ sections.memory.total }}"></progress>{% else %}<p>Memory: Unknown</p>{% endif %}
-            {% if sections.disk %}<p>Disk /: {{ (sections.disk.total - sections.disk.available) | human_bytes }} / {{ sections.disk.total | human_bytes }}</p><progress value="{{ sections.disk.total - sections.disk.available }}" max="{{ sections.disk.total }}"></progress>{% else %}<p>Disk: Unknown</p>{% endif %}
-            <p class="muted">Collected {{ (section_dates.load | moscow_datetime ~ ' МСК') if section_dates.load else 'never' }}</p>
         </div>
     </div>
 </section>
@@ -190,6 +185,7 @@
 <section class="server-tab-content" id="panel-packages" role="tabpanel" aria-labelledby="tab-packages" data-tab-panel="packages" hidden><h2>Packages · {{ (sections.packages or []) | length }}</h2><label class="component-search">Find packages <input type="search" data-component-search></label><ul class="component-list compact-packages">{% for item in sections.packages or [] %}{{ component(item, 'package') }}{% else %}<li>No data collected.</li>{% endfor %}</ul></section>
 <section class="server-tab-content provider-data" id="panel-provider" role="tabpanel" aria-labelledby="tab-provider" data-tab-panel="provider" hidden>
 <h2>Provider data</h2>
+{% if server.provider_data %}<p>Inventory status: {{ server.provider_status_override if server.provider_status_override is not none else server.provider_data.status }}</p>{% endif %}
 {% if server.provider_data %}<pre tabindex="0" aria-label="Raw provider data"><code>{{ server.provider_data | tojson(indent=2) }}</code></pre>{% if server.provider_metadata_override %}<details><summary>Metadata with overrides</summary><pre aria-label="Provider metadata with overrides"><code>{{ (server.provider_data.get('metadata') or {}) | combine_provider_overrides(server.provider_metadata_override) | tojson(indent=2) }}</code></pre></details>{% endif %}{% else %}<p class="muted">No provider data available.</p>{% endif %}
 </section>
 <section class="server-tab-content" id="panel-history" role="tabpanel" aria-labelledby="tab-history" data-tab-panel="history" hidden><h2>Recent operations</h2><ul class="history-list">{% for check in checks %}<li>{{ check.started_at | moscow_datetime }} МСК · {{ 'Server check' if check.kind == 'ssh' else ('Inventory' if check.kind == 'inventory' else 'Port scan') }} · {{ check.status }}</li>{% else %}<li>No operations yet.</li>{% endfor %}</ul></section>
