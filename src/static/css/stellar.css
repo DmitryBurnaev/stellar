@@ -357,7 +357,30 @@ a { color: #a8e7cf; }
 .runtime-group .port-scan { display: flex; flex-direction: column; padding-top: 1rem; border-top: 1px solid var(--tblr-border-color); }
 .server-check-badge { position: relative; }
 .server-check-badge:focus-visible::after { content: attr(data-tooltip); position: absolute; z-index: 20; bottom: calc(100% + .4rem); right: 0; width: max-content; max-width: 16rem; padding: .35rem .5rem; border-radius: .3rem; background: var(--tblr-body-color); color: var(--tblr-body-bg); font-size: .75rem; }
-.server-monitoring progress { width: 100%; }
+.server-monitoring { margin-bottom: 1.25rem; }
+.server-monitoring h3 { margin: 0 0 .6rem; font-size: 1rem; }
+.monitoring-connectivity { display: flex; flex-wrap: wrap; gap: .45rem 1.5rem; margin-bottom: .85rem; }
+.monitoring-signal { display: flex; align-items: baseline; flex-wrap: wrap; gap: .35rem .5rem; }
+.monitoring-state { font-size: .85rem; font-weight: 600; }
+.monitoring-state-ok { color: var(--tblr-success-text-emphasis); }
+.monitoring-state-issue { color: var(--tblr-danger-text-emphasis); }
+.monitoring-state-pending { color: var(--tblr-primary-text-emphasis); }
+.monitoring-state-unknown { color: var(--tblr-secondary-color); }
+.monitoring-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .65rem; }
+.monitoring-metric { display: flex; flex-direction: column; min-width: 0; gap: .35rem; padding: .8rem; border: 1px solid var(--tblr-border-color); border-radius: .5rem; }
+.monitoring-metric-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
+.monitoring-metric-heading h4 { margin: 0; font-size: .9rem; }
+.monitoring-metric-heading strong { font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+.monitoring-metric p { margin: 0; }
+.monitoring-capacity { font-size: .85rem; }
+.monitoring-metric .monitoring-source { margin-top: auto; padding-top: .2rem; }
+.monitoring-metric meter { display: block; width: 100%; height: .65rem; background: var(--tblr-border-color); border: 0; border-radius: .3rem; }
+.monitoring-metric meter::-webkit-meter-bar { background: var(--tblr-border-color); border: 0; border-radius: .3rem; }
+.monitoring-metric meter::-webkit-meter-optimum-value { background: var(--tblr-primary); border-radius: .3rem; }
+.monitoring-metric meter::-moz-meter-bar { background: var(--tblr-primary); border-radius: .3rem; }
+.monitoring-stale { color: var(--tblr-warning-text-emphasis); }
+.monitoring-diagnostics { margin-top: .65rem; }
+.monitoring-diagnostics ul { margin: .35rem 0 0; }
 .compact-packages .component-row { padding: .25rem 0; }
 .server-drawer pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .server-detail-panel { margin-top: 1rem; overflow: hidden; }
