@@ -1,0 +1,50 @@
+{% macro connectivity(label, signal) %}
+<div class="monitoring-signal">
+    <span>{{ label }}</span>
+    <span class="monitoring-state monitoring-state-{{ signal.tone }}">{{ signal.state }}</span>
+    {% if signal.checked_at %}
+    <small class="muted">
+        <time datetime="{{ signal.checked_at.isoformat() }}">{{ signal.checked_at | moscow_datetime }} МСК</time>
+        {% if monitoring.stale(signal.checked_at) %} · Stale{% endif %}
+    </small>
+    {% endif %}
+</div>
+{% endmacro %}
+
+<section class="server-monitoring" aria-labelledby="server-monitoring-title">
+    <h3 id="server-monitoring-title">Monitoring</h3>
+    <div class="monitoring-connectivity" aria-label="Connectivity">
+        {{ connectivity('SSH', monitoring.ssh) }}
+        {% if monitoring.provider %}{{ connectivity('DigitalOcean', monitoring.provider) }}{% endif %}
+    </div>
+    <div class="monitoring-metrics">
+        {% for key, label in [('cpu', 'CPU'), ('memory', 'RAM'), ('disk', 'Disk /')] %}
+        {% set sample = monitoring.measurements.get(key) %}
+        <div class="monitoring-metric">
+            <div class="monitoring-metric-heading">
+                <h4 id="monitoring-{{ key }}">{{ label }}</h4>
+                {% if sample %}<strong>{{ '%.1f' | format(sample.percent) }}%</strong>{% endif %}
+            </div>
+            {% if sample %}
+            <meter min="0" max="100" value="{{ sample.percent }}" aria-labelledby="monitoring-{{ key }}"></meter>
+            {% if sample.total is not none %}
+            <p class="monitoring-capacity">{{ sample.used | human_bytes }} / {{ sample.total | human_bytes }}</p>
+            {% endif %}
+            <p class="monitoring-source muted">
+                {{ sample.source }} · <time datetime="{{ sample.sampled_at.isoformat() }}">{{ sample.sampled_at | moscow_datetime }} МСК</time>
+                {% if sample.approximate %} · Approximate{% endif %}
+                {% if monitoring.stale(sample.sampled_at) %} · <span class="monitoring-stale">Stale</span>{% endif %}
+            </p>
+            {% else %}
+            <p class="muted">No data</p>
+            {% endif %}
+        </div>
+        {% endfor %}
+    </div>
+    {% if monitoring.provider_errors %}
+    <details class="monitoring-diagnostics">
+        <summary>DigitalOcean collection issues</summary>
+        <ul>{% for error in monitoring.provider_errors %}<li>{{ error }}</li>{% endfor %}</ul>
+    </details>
+    {% endif %}
+</section>

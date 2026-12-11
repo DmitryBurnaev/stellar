@@ -87,6 +87,9 @@ async def test_runtime_collects_metrics_when_docker_fails(
     async def run(host: str, command: str, **kwargs: object) -> str:
         outputs = {
             "true": "",
+            server_checks.RUNTIME_COMMANDS[
+                "cpu"
+            ]: "cpu 100 0 20 100 0 0 0 0 30 0\ncpu 125 0 20 175 0 0 0 0 40 0\n",
             server_checks.RUNTIME_COMMANDS["load"]: "0.1 0.2 0.3 1/100 10\n4\n",
             server_checks.RUNTIME_COMMANDS["memory"]: "MemTotal: 1000 kB\nMemAvailable: 600 kB\n",
             server_checks.RUNTIME_COMMANDS[
@@ -100,8 +103,10 @@ async def test_runtime_collects_metrics_when_docker_fails(
     monkeypatch.setattr(server_checks, "run_ssh_command", run)
     result = await server_checks.collect_server("example", app_settings_test, runtime=True)
     assert result["sections"]["load"] == {"values": [0.1, 0.2, 0.3], "cpus": 4}
+    assert result["sections"]["cpu"] == 25.0
+    assert result["ssh_checked_at"] <= result["ssh_sampled_at"]["cpu"]
     assert result["sections"]["memory"] == {"total": 1024000, "available": 614400}
-    assert result["sections"]["disk"] == {"total": 102400, "available": 61440}
+    assert result["sections"]["disk"] == {"total": 102400, "used": 40960, "available": 61440}
     assert result["errors"] == {"containers": "Docker unavailable"}
 
 
@@ -342,7 +347,7 @@ async def test_real_ssh_collection(app_settings_test: AppSettings, tmp_path: Pat
         assert result["sections"]["packages_updated_at"] is not None
     assert "images" in result["errors"] or "images" in result["sections"]
     runtime = await server_checks.collect_server(alias, app_settings_test, runtime=True)
-    assert {"load", "memory", "disk"} <= runtime["sections"].keys()
+    assert {"load", "cpu", "memory", "disk"} <= runtime["sections"].keys()
     assert "containers" in runtime["errors"] or "containers" in runtime["sections"]
     empty_known_hosts = tmp_path / "known_hosts"
     empty_known_hosts.touch()

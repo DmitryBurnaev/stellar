@@ -12,6 +12,7 @@ from src.application import StellarAPP
 from src.constants import APP_DIR
 from src.db.models import Provider, Server, ServerCheck
 from src.modules import tasks
+from src.modules.monitoring import server_monitoring
 from src.modules.port_scanner import SCANNER
 from src.modules.web import views
 from src.tests.mocks import MockUser
@@ -171,6 +172,7 @@ def test_scan_template_formats_progress_and_completed_results() -> None:
     )
     rendered = views.templates.env.get_template("server_detail.html").render(
         server=server,
+        monitoring=server_monitoring([]),
         latest_scan=running,
         successful_scan=completed,
         port_scanner=SCANNER,
@@ -226,6 +228,7 @@ def test_server_check_shows_ssh_setup_guidance() -> None:
     )
     rendered = views.templates.env.get_template("server_detail.html").render(
         server=server,
+        monitoring=server_monitoring([]),
         latest_ssh=latest,
         latest_scan=None,
         successful_scan=None,
@@ -405,6 +408,7 @@ def test_server_summary_keeps_raw_provider_data_separate_from_overrides(
     )
     rendered = views.templates.env.get_template("server_detail.html").render(
         server=server,
+        monitoring=server_monitoring([]),
         latest_scan=None,
         successful_scan=None,
         latest_ssh=None,

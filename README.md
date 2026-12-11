@@ -103,6 +103,16 @@ to `Europe/Moscow` and can be changed with `TASKIQ_SERVER_CHECK_TIMEZONE`.
 Restart the scheduler after changing these values. Both checks can also be
 started separately from the server details page.
 
+For imported DigitalOcean Droplets, runtime checks also read the Droplet status
+and Monitoring API metrics independently of SSH. The provider API token needs
+`droplet:read` and `monitoring:read` scopes. Enhanced load, memory and disk
+metrics require the DigitalOcean metrics agent (`do-agent`) on the Droplet.
+Summary shows SSH connectivity and Droplet status separately. The CPU, RAM,
+and root disk gauges use the newest valid measurement for each metric from
+SSH or DigitalOcean, with its source and Moscow timestamp. Measurements older
+than 90 minutes are marked stale. See the [DigitalOcean Monitoring API](https://docs.digitalocean.com/reference/api/reference/monitoring/)
+and [metrics agent installation guide](https://docs.digitalocean.com/products/insights/how-to/install-metrics-agent/).
+
 Provider synchronization supports Selectel VDS and DigitalOcean; Selectel Cloud
 is reserved for a future integration. The **Provider sync** permission together
 with **Inventory** is required to synchronize. Configure the provider type and

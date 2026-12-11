@@ -26,7 +26,9 @@ from src.db.models import (
 )
 from src.db import session as db_session
 from src.modules import tasks
+from src.modules.monitoring import server_monitoring
 from src.modules.port_scanner import SCANNER
+from src.modules.providers import ProviderType
 from src.modules.update_status import update_status
 from src.utils import format_moscow_datetime
 from src.modules.web.auth import (
@@ -598,6 +600,11 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
     }
     missing_favorites = sorted(favorite_keys - present_keys)
     latest_ssh = next((item for item in checks if item.kind == "ssh"), None)
+    droplet = (
+        (server.provider_id, server.external_id)
+        if server.provider.provider_type == ProviderType.DIGITALOCEAN and server.external_id
+        else None
+    )
     latest_inventory = next((item for item in checks if item.kind == "inventory"), None)
     ssh_connection = (
         (latest_ssh.result or {}).get("ssh_connection", {}) if latest_ssh is not None else {}
@@ -605,7 +612,6 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
     if ssh_connection.get("alias") != server.ssh_alias:
         ssh_connection = {}
     latest_scan = next((item for item in checks if item.kind == "ports"), None)
-    tcp_status, udp_status = port_check_states(server, latest_scan)
     automatic_update = max(
         (
             item.result["sections"]["packages_updated_at"]
@@ -638,11 +644,10 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
             "return_query": request.query_params.get("return_query", ""),
             "checks": checks[:10],
             "latest_ssh": latest_ssh,
+            "monitoring": server_monitoring(checks, droplet=droplet),
             "latest_inventory": latest_inventory,
             "ssh_connection": ssh_connection,
             "latest_scan": latest_scan,
-            "tcp_status": tcp_status,
-            "udp_status": udp_status,
             "server_tags": sorted({tag.name for tag in server.tags} | set(provider_tags)),
             "server_update": update_status(
                 server.last_updated_at, automatic_update, request.app.settings.update_warning_days

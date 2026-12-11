@@ -48,11 +48,24 @@ COMMANDS["images"] = (
     'set -e; images=$(docker image ls -aq --no-trunc); [ -n "$images" ] || exit 0; printf \'%s\\n\' "$images" | sort -u | while IFS= read -r image; do docker image inspect --format \'{{json .RepoTags}}\t{{json .Id}}\t{{json .RepoDigests}}\t{{json .Created}}\t{{json .Size}}\' "$image" || exit; done'
 )
 RUNTIME_COMMANDS = {
+    "cpu": "set -e; head -n 1 /proc/stat; sleep 1; head -n 1 /proc/stat",
     "load": "cat /proc/loadavg; getconf _NPROCESSORS_ONLN",
     "memory": "cat /proc/meminfo",
     "disk": "df -Pk /",
     "containers": "docker ps --format '{{json .}}'",
 }
+
+
+def parse_cpu_usage(output: str) -> float:
+    """Return non-idle CPU time, excluding guest counters already counted in user time."""
+    first, last = (line.split() for line in output.splitlines())
+    if any(len(row) < 9 or row[0] != "cpu" for row in (first, last)):
+        raise ValueError("Invalid CPU counters")
+    deltas = [int(end) - int(start) for start, end in zip(first[1:9], last[1:9], strict=True)]
+    elapsed = sum(deltas)
+    if elapsed <= 0 or any(delta < 0 for delta in deltas):
+        raise ValueError("Invalid CPU counter delta")
+    return 100 * (elapsed - deltas[3]) / elapsed
 
 
 def parse_os(output: str) -> dict[str, str]:
@@ -127,10 +140,16 @@ async def collect_server(
     }
     await run_ssh_command(alias, "true", operation="connection", **kwargs)
     result: dict[str, Any] = {"available": True, "sections": {}, "errors": {}}
+    sampled_at: dict[str, str] = {}
+    if runtime:
+        result["ssh_checked_at"] = datetime.now(UTC).isoformat()
+        result["ssh_sampled_at"] = sampled_at
     output: dict[str, str] = {}
     for section, command in (RUNTIME_COMMANDS if runtime else COMMANDS).items():
         try:
             output[section] = await run_ssh_command(alias, command, operation=section, **kwargs)
+            if runtime and section in ("cpu", "memory", "disk"):
+                sampled_at[section] = datetime.now(UTC).isoformat()
         except SSHError as exc:
             reason = exc.safe_reason or "Could not collect this section"
             logger.warning(
@@ -149,6 +168,11 @@ async def collect_server(
             result["errors"][section] = reason
     sections = result["sections"]
     if runtime:
+        if "cpu" in output:
+            try:
+                sections["cpu"] = parse_cpu_usage(output["cpu"])
+            except ValueError:
+                result["errors"]["cpu"] = "Invalid CPU counters"
         if "load" in output:
             try:
                 lines = output["load"].splitlines()
@@ -176,6 +200,7 @@ async def collect_server(
                 fields = output["disk"].splitlines()[-1].split()
                 sections["disk"] = {
                     "total": int(fields[1]) * 1024,
+                    "used": int(fields[2]) * 1024,
                     "available": int(fields[3]) * 1024,
                 }
             except (ValueError, IndexError):
