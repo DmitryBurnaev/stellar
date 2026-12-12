@@ -7,11 +7,20 @@ from starlette.requests import Request
 from wtforms import PasswordField, SelectField
 from wtforms.validators import IPAddress, Optional, Regexp
 
-from src.db.models import Application, Provider, Server, ServerDomain, ServerGroup, Tag
+from src.db.models import (
+    Application,
+    ApplicationServer,
+    Provider,
+    Server,
+    ServerDomain,
+    ServerGroup,
+    Tag,
+)
 from src.modules.admin.views.base import BaseModelView
 from src.modules.admin.fields import MoscowDateTimeField
 from src.modules.auth.permissions import Permission
 from src.modules.providers import ProviderType, encrypt_token
+from src.utils import admin_get_link
 
 
 class ProviderAdminView(BaseModelView, model=Provider):
@@ -77,6 +86,7 @@ class TagAdminView(BaseModelView, model=Tag):
 class ServerAdminView(BaseModelView, model=Server):
     required_permission = Permission.INVENTORY_ADMIN
     icon = "fa-solid fa-server"
+    column_formatters = {Server.name: lambda model, _: admin_get_link(model)}
     column_labels = {
         Server.ip_address: "IP address",
         Server.scan_address: "External scan address",
@@ -92,7 +102,13 @@ class ServerAdminView(BaseModelView, model=Server):
         "last_updated_at": {"render_kw": {"placeholder": "21 фев 2026 10:21"}},
     }
     form_overrides = {"last_updated_at": MoscowDateTimeField}
-    column_list = (Server.id, Server.ip_address, Server.provider, Server.os_name, Server.os_version)
+    column_list = (
+        Server.name,
+        Server.ip_address,
+        Server.provider,
+        Server.os_name,
+        Server.os_version,
+    )
     form_columns = (
         Server.ip_address,
         Server.name,
@@ -108,7 +124,6 @@ class ServerAdminView(BaseModelView, model=Server):
         Server.provider_metadata_override,
         Server.groups,
         Server.tags,
-        Server.applications,
     )
 
     async def on_model_change(
@@ -123,6 +138,21 @@ class ServerAdminView(BaseModelView, model=Server):
         model.ip_address = data["ip_address"]
         if data.get("scan_address"):
             data["scan_address"] = str(ip_address(data["scan_address"]))
+
+
+class ApplicationServerAdminView(BaseModelView, model=ApplicationServer):
+    required_permission = Permission.INVENTORY_ADMIN
+    icon = "fa-solid fa-link"
+    column_list = (ApplicationServer.server, ApplicationServer.application, ApplicationServer.url)
+    form_columns = (ApplicationServer.server, ApplicationServer.application, ApplicationServer.url)
+    form_args = {"url": {"validators": [Optional(), Regexp(r"^https?://[^\s]+$")]}}
+
+    async def on_model_change(
+        self, data: dict[str, Any], model: Any, is_created: bool, request: Request
+    ) -> None:
+        if not is_created and data.get("url") != model.url:
+            data["available"] = None
+            data["checked_at"] = None
 
 
 class ServerDomainAdminView(BaseModelView, model=ServerDomain):

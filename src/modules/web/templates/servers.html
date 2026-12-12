@@ -83,7 +83,8 @@
     {% endif %}
     {% set update = (server_updates | default({})).get(server.id) %}
     {% set port_warning = port_count is not none and port_count > port_warning_threshold %}
-    {% set checks_complete = ssh_status == tcp_status == udp_status == 'succeeded' and not port_warning and not (update and update.stale) %}
+    {% set app_warning = server.application_servers | selectattr('available', 'equalto', false) | list | length > 0 %}
+    {% set checks_complete = ssh_status == tcp_status == udp_status == 'succeeded' and not port_warning and not app_warning and not (update and update.stale) %}
     <article class="inventory-row {{ 'inventory-row-stale' if update and update.stale else ('inventory-row-ok' if checks_complete else 'inventory-row-warning') }}"
              data-server-scan="/servers/{{ server.id }}/ports/status"
              {% if legacy_row %}data-server-scan-state-unknown{% endif %}
@@ -102,6 +103,7 @@
                 {% if update %}<span class="server-check-badge {{ 'server-check-badge-issue' if update.stale else ('server-check-badge-ok' if update.updated_at else 'server-check-badge-unknown') }}" title="{{ update.source or 'Update time unknown' }}">{% if update.updated_at %}⏳ {{ update.updated_at | moscow_datetime }} МСК{% else %}No updates{% endif %}</span>{% endif %}
             </div>
             {% if port_warning %}<p><span class="port-warning">Warning: {{ port_count }} open ports (limit: {{ port_warning_threshold }})</span></p>{% endif %}
+            {% if app_warning %}<p><span class="port-warning">Application unavailable</span></p>{% endif %}
             {% set progress = scan_progress.get(server.id, {}) if scan_progress is defined else {} %}
             <div class="server-scan-status" data-server-scan-progress {% if tcp_status not in pending_statuses %}hidden{% endif %} role="status">
                 <span data-server-scan-label>{% if tcp_status == 'running' %}Scanning · {{ progress.get('checked', 0) }} / {{ progress.get('total', 65535) }} TCP ports{% else %}Scan queued{% endif %}</span>
