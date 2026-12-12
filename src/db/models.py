@@ -121,14 +121,6 @@ server_groups = sa.Table(
     sa.Column("server_id", sa.ForeignKey("servers.id", ondelete="CASCADE"), primary_key=True),
     sa.Column("group_id", sa.ForeignKey("groups.id", ondelete="CASCADE"), primary_key=True),
 )
-server_applications = sa.Table(
-    "server_applications",
-    BaseModel.metadata,
-    sa.Column("server_id", sa.ForeignKey("servers.id", ondelete="CASCADE"), primary_key=True),
-    sa.Column(
-        "application_id", sa.ForeignKey("applications.id", ondelete="RESTRICT"), primary_key=True
-    ),
-)
 server_tags = sa.Table(
     "server_tags",
     BaseModel.metadata,
@@ -218,11 +210,37 @@ class Server(BaseModel):
     groups: Mapped[list[ServerGroup]] = relationship(
         secondary=server_groups, back_populates="servers"
     )
-    applications: Mapped[list[Application]] = relationship(secondary=server_applications)
+    application_servers: Mapped[list["ApplicationServer"]] = relationship(
+        back_populates="server", cascade="all, delete-orphan", overlaps="applications"
+    )
+    applications: Mapped[list[Application]] = relationship(
+        secondary="application_servers", overlaps="application_servers,server"
+    )
     tags: Mapped[list[Tag]] = relationship(secondary=server_tags, back_populates="servers")
 
     def __str__(self) -> str:
-        return f"{self.ssh_alias} ({self.ip_address})"
+        return self.name or self.ssh_alias
+
+
+class ApplicationServer(BaseModel):
+    __tablename__ = "application_servers"
+    __table_args__ = (sa.UniqueConstraint("server_id", "application_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    server_id: Mapped[int] = mapped_column(sa.ForeignKey("servers.id", ondelete="CASCADE"))
+    application_id: Mapped[int] = mapped_column(
+        sa.ForeignKey("applications.id", ondelete="RESTRICT")
+    )
+    url: Mapped[str | None] = mapped_column(sa.String(2048))
+    available: Mapped[bool | None]
+    checked_at: Mapped[datetime | None]
+    server: Mapped[Server] = relationship(
+        back_populates="application_servers", overlaps="applications"
+    )
+    application: Mapped[Application] = relationship(lazy="joined", overlaps="applications")
+
+    def __str__(self) -> str:
+        return f"{self.application} on {self.server}"
 
 
 class ServerDomain(BaseModel):

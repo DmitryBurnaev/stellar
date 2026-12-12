@@ -6,6 +6,7 @@ import logging
 import logging.config
 from typing import Any
 
+import httpx
 import sqlalchemy as sa
 from taskiq import TaskiqEvents, TaskiqScheduler, TaskiqState
 from taskiq.schedule_sources import LabelScheduleSource
@@ -13,7 +14,7 @@ from taskiq_redis import RedisStreamBroker
 
 from src.db import session as db_session
 from src.db.diagnostics import failure_details
-from src.db.models import Provider, ProviderSyncRun, Server, ServerCheck
+from src.db.models import ApplicationServer, Provider, ProviderSyncRun, Server, ServerCheck
 from src.modules.port_scanner import PORTS, SCANNER, scan_tcp_ports, scan_udp_ports
 from src.modules.providers import ProviderType, apply_snapshot, decrypt_token, fetch_servers
 from src.modules.server_checks import collect_server
@@ -102,6 +103,8 @@ async def run_server_check(check_id: int) -> None:
         await notify_inventory()
 
     await notify_inventory()
+    if kind == "ssh":
+        await check_applications(check_id, server.id)
     status, error, result = "succeeded", None, None
     try:
         async with asyncio.timeout(settings.execution_timeout_seconds):
@@ -222,6 +225,49 @@ async def run_server_check(check_id: int) -> None:
                         result.pop("provider_telemetry", None)
                 check.result = result
     await notify_inventory()
+
+
+async def check_applications(check_id: int, server_id: int) -> None:
+    async with db_session.get_session_factory()() as session:
+        deployments = (
+            await session.execute(
+                sa.select(ApplicationServer.id, ApplicationServer.url).where(
+                    ApplicationServer.server_id == server_id, ApplicationServer.url.is_not(None)
+                )
+            )
+        ).all()
+
+    async def probe(client: httpx.AsyncClient, deployment_id: int, url: str) -> None:
+        available = await application_available(client, url)
+        async with db_session.get_session_factory()() as session, session.begin():
+            await session.execute(
+                sa.update(ApplicationServer)
+                .where(
+                    ApplicationServer.id == deployment_id,
+                    ApplicationServer.server_id == server_id,
+                    ApplicationServer.url == url,
+                )
+                .values(available=available, checked_at=utcnow())
+            )
+
+    try:
+        async with httpx.AsyncClient(timeout=10, follow_redirects=True, trust_env=False) as client:
+            await asyncio.gather(
+                *(probe(client, item.id, item.url) for item in deployments if item.url)
+            )
+    except Exception as exc:
+        logger.warning(
+            "Application checks failed: check_id=%s details=%s", check_id, failure_details(exc)
+        )
+    await notify_inventory()
+
+
+async def application_available(client: httpx.AsyncClient, url: str) -> bool:
+    try:
+        async with client.stream("GET", url) as response:
+            return response.status_code < 400
+    except (httpx.HTTPError, ValueError):
+        return False
 
 
 @broker.task

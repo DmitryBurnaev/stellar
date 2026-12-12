@@ -15,6 +15,7 @@ from src.modules.admin.utils import get_current_error_alert
 from src.modules.admin.views import BaseAPPView, BaseModelView, UserAdminView, TokenAdminView
 from src.modules.admin.views.inventory import (
     ApplicationAdminView,
+    ApplicationServerAdminView,
     ProviderAdminView,
     ServerAdminView,
     ServerDomainAdminView,
@@ -28,6 +29,7 @@ ADMIN_VIEWS: tuple[type[BaseView], ...] = (UserAdminView, TokenAdminView)
 INVENTORY_VIEWS: tuple[type[BaseModelView], ...] = (
     ProviderAdminView,
     ApplicationAdminView,
+    ApplicationServerAdminView,
     ServerGroupAdminView,
     TagAdminView,
     ServerAdminView,
