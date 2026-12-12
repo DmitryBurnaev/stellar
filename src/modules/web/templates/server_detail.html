@@ -55,6 +55,11 @@
     <p role="status">Port scan · {{ latest_scan.result.get('checked', 0) }} / {{ latest_scan.result.get('total', 65535) }} TCP ports checked</p>
     {% endif %}
     {% if latest_inventory and latest_inventory.error %}<p class="form-alert" role="alert">{{ latest_inventory.error }}</p>{% endif %}
+    {% if server.application_servers %}
+    <h3>Applications</h3>
+    <div class="table-responsive"><table class="table"><thead><tr><th>Application</th><th>URL</th><th>Availability</th><th>Last checked</th></tr></thead><tbody>
+    {% for item in server.application_servers %}<tr><td>{{ item.application.name }}</td><td>{% if item.url %}<a href="{{ item.url }}" target="_blank" rel="noopener noreferrer">{{ item.url }}</a>{% else %}—{% endif %}</td><td>{{ 'Available' if item.available is sameas true else ('Unavailable' if item.available is sameas false else 'Not checked') }}</td><td>{{ (item.checked_at | moscow_datetime ~ ' МСК') if item.checked_at else '—' }}</td></tr>{% endfor %}
+    </tbody></table></div>{% endif %}
 </section>
 <section class="server-tab-content" id="panel-information" role="tabpanel" aria-labelledby="tab-information" data-tab-panel="information" hidden>
     <h2>Server information</h2><div class="server-summary-grid">
@@ -66,7 +71,6 @@
                 <dt>Operating system</dt><dd>{{ sections.os.PRETTY_NAME if sections.os and sections.os.PRETTY_NAME else (server.os_name or 'Unknown') }}{{ (' ' ~ server.os_version) if not sections.os and server.os_version else '' }}</dd>
                 <dt>Groups</dt><dd>{{ server.groups | map(attribute='name') | join(', ') or 'No group' }}</dd>
                 <dt>Domains</dt><dd>{{ server.domains | map(attribute='name') | join(', ') or 'None' }}</dd>
-                <dt>Applications</dt><dd>{{ server.applications | map(attribute='name') | join(', ') or 'None' }}</dd>
                 <dt>Last manual update</dt><dd>{{ server.last_updated_at | moscow_datetime }}{% if server.last_updated_at %} МСК{% endif %}</dd>
                 <dt>Provider</dt><dd>{{ server.provider.name }}</dd>
                 {% if server.provider_data %}

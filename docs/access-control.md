@@ -14,6 +14,9 @@ feature flag and drives the user form in SQLAdmin.
 
 Inventory SQLAdmin views require both `ADMIN_PANEL` and `INVENTORY_ADMIN`.
 Queuing SSH checks and TCP scans requires both `INVENTORY` and `SERVER_CHECKS`.
+Managing server application URLs requires `INVENTORY_ADMIN` and `ADMIN_PANEL`.
+Runtime checks also probe configured application URLs, and their results are
+visible to users with `INVENTORY`.
 An SSH runtime check for a linked DigitalOcean Droplet also reads that
 Droplet's status and monitoring metrics with its configured provider token;
 the resulting telemetry is visible to users with `INVENTORY`.

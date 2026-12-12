@@ -46,7 +46,17 @@ async def test_permission_schema_at_migration_head() -> None:
                 "SELECT id, 'ports', 'running', NOW() FROM servers WHERE ssh_alias = 'legacy-server'"
             )
         )
+        connection.execute(sa.text("INSERT INTO applications (name) VALUES ('legacy-app')"))
+        connection.execute(
+            sa.text(
+                "INSERT INTO server_applications (server_id, application_id) SELECT servers.id, applications.id FROM servers, applications WHERE servers.ssh_alias = 'legacy-server' AND applications.name = 'legacy-app'"
+            )
+        )
         command.upgrade(config, "head")
+        assert (
+            connection.scalar(sa.text("SELECT count(*) FROM application_servers WHERE url IS NULL"))
+            == 1
+        )
         assert (
             connection.scalar(sa.text("SELECT name FROM servers WHERE ssh_alias = 'legacy-server'"))
             == "legacy-server"
@@ -77,7 +87,7 @@ async def test_permission_schema_at_migration_head() -> None:
             "providers",
             "applications",
             "server_groups",
-            "server_applications",
+            "application_servers",
             "server_domains",
             "server_checks",
             "favorite_components",

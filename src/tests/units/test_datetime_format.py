@@ -30,8 +30,8 @@ def test_admin_datetime_field_round_trip_and_validation() -> None:
 
     original = datetime(2026, 2, 21, 7, 21)
     form = SampleForm(data={"date": original})
-    assert form.date._value() == "21 фев 2026 10:21"
-    form = SampleForm(MultiDict({"date": "21 фев 2026 10:21"}))
+    assert form.date._value() == "2026-02-21T10:21"
+    form = SampleForm(MultiDict({"date": "2026-02-21T10:21"}))
     assert form.validate()
     assert form.date.data == original
     invalid = SampleForm(MultiDict({"date": "21 фев 2026 25:21"}))

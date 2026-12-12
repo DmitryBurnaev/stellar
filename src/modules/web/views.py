@@ -392,6 +392,7 @@ async def server_list(
             selectinload(Server.groups),
             selectinload(Server.domains),
             selectinload(Server.tags),
+            selectinload(Server.application_servers),
             load_only(ssh_check.status, ssh_check.started_at, ssh_check.finished_at),
         )
         .order_by(Server.ip_address)
@@ -480,6 +481,13 @@ async def server_list(
                 open_port_count(last_port_result),
             )
         )
+    servers.sort(
+        key=lambda row: (
+            min((group.name.casefold() for group in row.server.groups), default=""),
+            (row.server.name or row.server.ssh_alias).casefold(),
+            row.server.id,
+        )
+    )
     return render_template(
         request,
         "servers.html",
@@ -563,7 +571,7 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
             .options(
                 selectinload(Server.groups),
                 selectinload(Server.domains),
-                selectinload(Server.applications),
+                selectinload(Server.application_servers),
                 selectinload(Server.tags),
             )
         )
