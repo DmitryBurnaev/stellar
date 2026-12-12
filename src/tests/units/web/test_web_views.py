@@ -193,9 +193,8 @@ def test_scan_template_formats_progress_and_completed_results() -> None:
     assert 'class="server-tags"' not in rendered
     assert "No tags" not in rendered
     assert 'class="overview-status-issue"' in rendered
-    assert rendered.index('class="server-overview-actions"') < rendered.index(
-        'class="server-overview-status"'
-    )
+    assert 'data-open-drawer="server-actions"' in rendered
+    assert 'id="server-actions" class="server-drawer"' in rendered
     assert 'href="/servers?q=example&amp;group=2"' in rendered
     assert "<dt>IP address</dt><dd>192.0.2.1</dd>" in rendered
     assert "<dt>Closed</dt><dd>6</dd>" in rendered
@@ -416,11 +415,11 @@ def test_server_summary_keeps_raw_provider_data_separate_from_overrides(
         section_dates={},
         feature_access={},
     )
-    assert ">Summary</h2>" in rendered
-    assert ">Server information</h3>" in rendered
-    assert ">Monitoring</h3>" in rendered
-    assert 'id="panel-provider" role="tabpanel"' in rendered
-    assert 'data-tab="provider">Provider data</button>' in rendered
+    assert ">Summary</h2>" not in rendered
+    assert ">Server information</h2>" in rendered
+    assert 'id="server-monitoring-title">Not assigned</h3>' in rendered
+    assert 'id="panel-information" role="tabpanel"' in rendered
+    assert 'data-tab="information">Information</button>' in rendered
     assert ("No provider data available." in rendered) is (not with_provider_data)
     if with_provider_data:
         assert "<dd>effective name</dd>" in rendered

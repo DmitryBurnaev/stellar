@@ -642,7 +642,7 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
         context={
             "server": server,
             "return_query": request.query_params.get("return_query", ""),
-            "checks": checks[:10],
+            "checks": checks[:20],
             "latest_ssh": latest_ssh,
             "monitoring": server_monitoring(checks, droplet=droplet),
             "latest_inventory": latest_inventory,
