@@ -12,7 +12,7 @@
 {% endmacro %}
 
 <section class="server-monitoring" aria-labelledby="server-monitoring-title">
-    <h3 id="server-monitoring-title">Monitoring</h3>
+    <h3 id="server-monitoring-title">{{ server.ip_address or 'Not assigned' }}</h3>
     <div class="monitoring-connectivity" aria-label="Connectivity">
         {{ connectivity('SSH', monitoring.ssh) }}
         {% if monitoring.provider %}{{ connectivity('DigitalOcean', monitoring.provider) }}{% endif %}
