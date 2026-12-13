@@ -235,7 +235,7 @@ class ApplicationServer(BaseModel):
     available: Mapped[bool | None]
     checked_at: Mapped[datetime | None]
     server: Mapped[Server] = relationship(
-        back_populates="application_servers", overlaps="applications"
+        back_populates="application_servers", overlaps="applications", lazy="joined"
     )
     application: Mapped[Application] = relationship(lazy="joined", overlaps="applications")
 
