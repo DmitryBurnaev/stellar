@@ -1,7 +1,7 @@
 """Inventory relationships and authorization metadata."""
 
 import sqlalchemy as sa
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from src.db.models import Application, BaseModel, Provider, Server, ServerDomain, ServerGroup
 from src.modules.admin.app import INVENTORY_VIEWS
@@ -39,3 +39,19 @@ def test_inventory_admin_requires_grant() -> None:
     assert has_permission(user, Permission.INVENTORY_ADMIN)
     user.is_active = False
     assert not has_permission(user, Permission.INVENTORY_ADMIN)
+
+
+def test_server_application_label_after_session_closes() -> None:
+    engine = sa.create_engine("sqlite://")
+    BaseModel.metadata.create_all(engine)
+    with Session(engine) as session:
+        server = Server(name="web", ssh_alias="web", provider=Provider(name="Host"))
+        server.applications.append(Application(name="Dashboard"))
+        session.add(server)
+        session.commit()
+    with Session(engine) as session:
+        server = session.scalars(
+            sa.select(Server).options(selectinload(Server.application_servers))
+        ).one()
+    assert str(server.application_servers[0]) == "Dashboard on web"
+    engine.dispose()
