@@ -3,7 +3,7 @@
 import os
 import asyncio
 from collections.abc import AsyncGenerator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -333,6 +333,47 @@ async def inventory_database(
         async with admin_engine.begin() as connection:
             await connection.exec_driver_sql(f'DROP SCHEMA "{schema}" CASCADE')
         await admin_engine.dispose()
+
+
+@pytest.mark.postgresql
+async def test_manual_server_update_permissions_and_moscow_time(
+    inventory_database: async_sessionmaker,
+    test_app: StellarAPP,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with inventory_database() as session:
+        server = Server(ssh_alias="manual", provider=Provider(name="Manual"))
+        session.add(server)
+        await session.commit()
+        server_id = server.id
+    user = User(username="operator", password="unused", is_active=True, is_admin=False)
+    user.can_view_inventory = True
+    monkeypatch.setattr(auth, "get_current_web_user", AsyncMock(return_value=user))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=test_app),
+        base_url="https://testserver",
+        headers={"Origin": "https://testserver"},
+        follow_redirects=False,
+    ) as client:
+        path = f"/servers/{server_id}/manual-update"
+        assert "data-open-manual-update" not in (await client.get(f"/servers/{server_id}")).text
+        assert (await client.post(path, data={"updated_at": "2026-02-21T10:21"})).status_code == 403
+        user.can_manage_inventory = True
+        assert "data-open-manual-update" in (await client.get(f"/servers/{server_id}")).text
+        assert (await client.post(path, data={"updated_at": "bad"})).status_code == 400
+        response = await client.post(
+            path, data={"updated_at": "2026-02-21T10:21", "return_query": "group=2"}
+        )
+        assert response.status_code == 303
+        assert response.headers["location"].endswith("?return_query=group%3D2")
+        async with inventory_database() as session:
+            saved = await session.get(Server, server_id)
+            assert saved is not None and saved.last_updated_at == datetime(2026, 2, 21, 7, 21)
+        assert "21 фев 2026 10:21" in (await client.get(f"/servers/{server_id}")).text
+        user.can_manage_inventory = False
+        assert (await client.post(path, data={"updated_at": "2026-02-21T10:21"})).status_code == 403
+        user.is_admin = True
+        assert (await client.post(path, data={"updated_at": "2026-02-21T10:21"})).status_code == 303
 
 
 @pytest.mark.postgresql
