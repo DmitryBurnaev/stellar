@@ -401,6 +401,32 @@ a { color: #a8e7cf; }
 .server-actions-trigger { flex: none; margin: .5rem 1rem; font-size: 1.2em; }
 .server-drawer-actions { display: grid; gap: .75rem; margin-bottom: 2rem; }
 .server-drawer-actions button { width: 100%; }
+.manual-update-button { width: 100%; margin-bottom: 2rem; }
+.manual-update-dialog { width: min(94vw, 26rem); max-height: 90dvh; padding: 1.5rem; border: 1px solid var(--tblr-border-color); border-radius: .5rem; background: var(--tblr-bg-surface); color: var(--tblr-body-color); }
+.manual-update-dialog::backdrop { background: rgb(0 0 0 / 50%); }
+.manual-update-dialog h2 { font-size: 1.25rem; margin-bottom: 1rem; }
+.manual-update-dialog label { display: block; margin-bottom: .5rem; }
+.manual-update-dialog .flatpickr-calendar.inline { width: 100%; max-width: 307px; margin: .75rem auto 0; }
+.manual-update-dialog .flatpickr-innerContainer,
+.manual-update-dialog .flatpickr-rContainer,
+.manual-update-dialog .flatpickr-days,
+.manual-update-dialog .dayContainer { width: 100%; min-width: 0; max-width: none; }
+.manual-update-dialog .flatpickr-day { max-width: none; }
+@media (max-width: 400px) { .manual-update-dialog .flatpickr-current-month { font-size: 105%; } }
+.manual-update-actions { display: flex; justify-content: flex-end; gap: .75rem; margin-top: 1.5rem; }
+[data-bs-theme="dark"] .manual-update-dialog .flatpickr-calendar { background: var(--tblr-bg-surface); border: 1px solid var(--tblr-border-color); box-shadow: var(--tblr-box-shadow-lg); }
+[data-bs-theme="dark"] .manual-update-dialog .flatpickr-months .flatpickr-month,
+[data-bs-theme="dark"] .manual-update-dialog .flatpickr-current-month .flatpickr-monthDropdown-months,
+[data-bs-theme="dark"] .manual-update-dialog .flatpickr-weekday,
+[data-bs-theme="dark"] .manual-update-dialog .flatpickr-day,
+[data-bs-theme="dark"] .manual-update-dialog .flatpickr-time input,
+[data-bs-theme="dark"] .manual-update-dialog .flatpickr-time .flatpickr-time-separator { color: var(--tblr-body-color); fill: var(--tblr-body-color); }
+[data-bs-theme="dark"] .manual-update-dialog .flatpickr-day:hover,
+[data-bs-theme="dark"] .manual-update-dialog .flatpickr-day:focus { background: var(--tblr-secondary-bg); border-color: var(--tblr-secondary-bg); }
+[data-bs-theme="dark"] .manual-update-dialog .flatpickr-prev-month svg,
+[data-bs-theme="dark"] .manual-update-dialog .flatpickr-next-month svg { fill: var(--tblr-body-color); }
+[data-bs-theme="dark"] .manual-update-dialog .flatpickr-day.prevMonthDay,
+[data-bs-theme="dark"] .manual-update-dialog .flatpickr-day.nextMonthDay { color: var(--tblr-secondary-color); }
 .server-tab { flex: 0 0 auto; padding: 1rem .85rem; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--tblr-secondary-color); font-weight: 600; }
 .server-tab:hover, .server-tab.active { color: var(--tblr-primary); }
 .server-tab.active { border-bottom-color: var(--tblr-primary); }

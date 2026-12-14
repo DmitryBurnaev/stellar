@@ -1,7 +1,7 @@
 """HTML views for the browser-facing Stellar application."""
 
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any, NamedTuple, TYPE_CHECKING, TypeAlias
 from urllib.parse import parse_qsl, urlencode
 
@@ -30,7 +30,7 @@ from src.modules.monitoring import server_monitoring
 from src.modules.port_scanner import SCANNER
 from src.modules.providers import ProviderType
 from src.modules.update_status import update_status
-from src.utils import format_moscow_datetime
+from src.utils import MOSCOW, format_moscow_datetime
 from src.modules.web.auth import (
     authenticate_web_user,
     login_web_user,
@@ -649,6 +649,7 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
         current_user=user,
         context={
             "server": server,
+            "manual_update_now": datetime.now(MOSCOW).strftime("%Y-%m-%dT%H:%M"),
             "return_query": request.query_params.get("return_query", ""),
             "checks": checks[:20],
             "latest_ssh": latest_ssh,
@@ -773,6 +774,23 @@ async def set_favorite(request: Request, server_id: int) -> RedirectResponse:
                 session.add(FavoriteComponent(server_id=server_id, kind=kind, name=name))
             elif str(form.get("favorite")) == "0" and existing is not None:
                 await session.delete(existing)
+    await notify_inventory()
+    return detail_redirect(server_id, str(form.get("return_query", "")))
+
+
+@favorites_router.post("/servers/{server_id}/manual-update")
+async def set_manual_update(request: Request, server_id: int) -> RedirectResponse:
+    form = await request.form()
+    try:
+        local = datetime.strptime(str(form.get("updated_at", "")), "%Y-%m-%dT%H:%M")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid Moscow date and time") from exc
+    updated_at = local.replace(tzinfo=MOSCOW).astimezone(UTC).replace(tzinfo=None)
+    async with db_session.get_session_factory()() as session, session.begin():
+        server = await session.get(Server, server_id)
+        if server is None:
+            raise HTTPException(status_code=404, detail="Server not found")
+        server.last_updated_at = updated_at
     await notify_inventory()
     return detail_redirect(server_id, str(form.get("return_query", "")))
 

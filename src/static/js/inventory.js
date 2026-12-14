@@ -54,6 +54,35 @@ document.addEventListener("DOMContentLoaded", () => selectServerTab(activeServer
 
 let openLiveDrawer = null;
 document.addEventListener("click", (event) => {
+    const manualUpdate = event.target.closest("[data-open-manual-update]");
+    if (manualUpdate) {
+        const dialog = document.getElementById("manual-update");
+        const parts = new Intl.DateTimeFormat("en-CA", {
+            timeZone: "Europe/Moscow", year: "numeric", month: "2-digit", day: "2-digit",
+            hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+        }).formatToParts(new Date());
+        const values = Object.fromEntries(parts.map(({type, value}) => [type, value]));
+        dialog.showModal();
+        const input = dialog.querySelector("input[name=updated_at]");
+        const picker = input._flatpickr || flatpickr(input, {
+            enableTime: true,
+            time_24hr: true,
+            minuteIncrement: 1,
+            disableMobile: true,
+            dateFormat: "Y-m-d\\TH:i",
+            altInput: true,
+            altFormat: "d/m/Y H:i",
+            locale: { firstDayOfWeek: 1 },
+            inline: true,
+            onReady: (_, __, instance) => {
+                instance.altInput.id = "manual-update-display";
+                instance.altInput.required = true;
+                dialog.querySelector('label[for="manual-update-time"]').htmlFor = instance.altInput.id;
+            },
+        });
+        picker.setDate(`${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`);
+        return;
+    }
     const opener = event.target.closest("[data-open-drawer]");
     if (opener) {
         document.getElementById(opener.dataset.openDrawer)?.showModal();
@@ -62,6 +91,9 @@ document.addEventListener("click", (event) => {
     const closer = event.target.closest("[data-close-drawer]");
     if (closer) closer.closest("dialog").close();
     if (event.target instanceof HTMLDialogElement) event.target.close();
+});
+document.addEventListener("htmx:beforeCleanupElement", (event) => {
+    if (event.detail.elt.id === "manual-update-time") event.detail.elt._flatpickr?.destroy();
 });
 
 document.addEventListener("htmx:beforeSwap", (event) => {
