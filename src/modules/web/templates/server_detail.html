@@ -40,8 +40,20 @@
 <form hx-boost="true" method="post" action="/servers/{{ server.id }}/ports" data-job-form><input type="hidden" name="return_query" value="{{ return_query }}"><button class="btn btn-outline-primary" type="submit" {% if scanning %}disabled{% endif %}>Scan ports</button></form>
 <form hx-boost="true" method="post" action="/servers/{{ server.id }}/inventory" data-job-form><input type="hidden" name="return_query" value="{{ return_query }}"><button class="btn btn-outline-primary" type="submit" {% if inventory_running %}disabled{% endif %}>Refresh inventory</button></form>
 </div>{% endif %}
+{% if feature_access.can_manage_inventory %}<button class="btn btn-outline-primary manual-update-button" type="button" data-open-manual-update>Record manual update</button>{% endif %}
 <h3>Recent operations</h3><ul class="history-list">{% for check in checks %}<li>{{ check.started_at | moscow_datetime }} МСК · {{ 'Server check' if check.kind == 'ssh' else ('Inventory' if check.kind == 'inventory' else 'Port scan') }} · {{ check.status }}</li>{% else %}<li>No operations yet.</li>{% endfor %}</ul>
 </div></div></dialog>
+{% if feature_access.can_manage_inventory %}
+<dialog id="manual-update" class="manual-update-dialog" aria-labelledby="manual-update-title" data-preserve-input>
+    <form method="post" action="/servers/{{ server.id }}/manual-update" hx-boost="true">
+        <h2 id="manual-update-title">Record manual update</h2>
+        <label for="manual-update-time">Date and time (MSK)</label>
+        <input id="manual-update-time" class="form-control" type="text" name="updated_at" value="{{ manual_update_now }}" required>
+        <input type="hidden" name="return_query" value="{{ return_query }}">
+        <div class="manual-update-actions"><button class="btn" type="button" data-close-drawer>Cancel</button><button class="btn btn-primary" type="submit">Save</button></div>
+    </form>
+</dialog>
+{% endif %}
 <section class="server-tab-content server-summary" id="panel-summary" role="tabpanel" aria-labelledby="tab-summary" data-tab-panel="summary">
     {% include "snippets/server_monitoring.html" %}
     <div class="server-overview-status" aria-label="Maintenance">

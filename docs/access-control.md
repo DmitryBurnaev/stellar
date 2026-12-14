@@ -23,7 +23,7 @@ the resulting telemetry is visible to users with `INVENTORY`.
 Reading their status and results requires `INVENTORY`. Starting provider syncs
 and reading their status in the browser requires both `INVENTORY` and
 `PROVIDER_SYNC`. The scheduler runs against configured provider accounts.
-Favorite changes require both `INVENTORY` and `INVENTORY_ADMIN`.
+Favorite changes and manually recording a server update require both `INVENTORY` and `INVENTORY_ADMIN`.
 The inventory WebSocket requires `INVENTORY`, validates the browser origin and
 reloads user permissions throughout the connection. It carries change notices;
 the existing HTTP policies govern the data fetched after each notice.
