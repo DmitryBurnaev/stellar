@@ -88,6 +88,7 @@ async def run_server_check(check_id: int) -> None:
         address = (check.result or {}).get("address")
         check.status, check.started_at = "running", utcnow()
 
+    # nosemgrep: useless-inner-function -- callback captures the current check ID.
     async def progress(checked: int, total: int, open_ports: list[int], timed_out: int) -> None:
         async with db_session.get_session_factory()() as session, session.begin():
             check = await session.get(ServerCheck, check_id)
@@ -237,6 +238,7 @@ async def check_applications(check_id: int, server_id: int) -> None:
             )
         ).all()
 
+    # nosemgrep: useless-inner-function -- callback captures the current server ID.
     async def probe(client: httpx.AsyncClient, deployment_id: int, url: str) -> None:
         available = await application_available(client, url)
         async with db_session.get_session_factory()() as session, session.begin():

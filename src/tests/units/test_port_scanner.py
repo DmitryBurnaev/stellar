@@ -53,6 +53,20 @@ async def test_tcp_scan_fails_on_network_error(monkeypatch: pytest.MonkeyPatch) 
     assert error.value.errno == errno.ENETUNREACH
 
 
+async def test_tcp_scan_preserves_non_network_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def probe(address: str, port: int, connect_timeout: float, read_timeout: float) -> None:
+        if port == 1:
+            raise OSError(errno.ENETUNREACH, "network unavailable")
+        raise ValueError("unexpected failure")
+
+    monkeypatch.setattr(port_scanner, "probe_port", probe)
+    with pytest.raises(ExceptionGroup) as error:
+        await port_scanner.scan_tcp_ports("192.0.2.1", ports=range(1, 3), concurrency=2)
+    network_errors, other_errors = error.value.split(OSError)
+    assert network_errors is not None
+    assert other_errors is not None and other_errors.subgroup(ValueError) is not None
+
+
 async def test_tcp_scan_progress_includes_classified_results(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
