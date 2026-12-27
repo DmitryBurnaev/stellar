@@ -15,7 +15,6 @@
         <p class="form-alert" role="alert">Enter your username and password.</p>
         {% endif %}
 
-        {# nosemgrep: django-no-csrf-token -- Origin/Referer enforced by CSRFProtectionMiddleware. #}
         <form method="post" action="/login" class="login-form">
             <label for="username">Username</label>
             <input class="form-control" id="username" name="username" type="text" required autocomplete="username" autofocus>

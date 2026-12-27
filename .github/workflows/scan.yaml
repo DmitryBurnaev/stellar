@@ -161,9 +161,10 @@ jobs:
           git -C "$rules" checkout --detach FETCH_HEAD
           report="$RUNNER_TEMP/opengrep.json"
           scan_status=0
-          # These maintainability rules misclassify boolean attributes and valid returns.
+          # Maintainability rules misclassify valid code; Django's CSRF rule does not apply.
           "$binary" scan --config "$rules/python" --no-rewrite-rule-ids \
             --exclude-rule is-function-without-parentheses --exclude-rule return-not-in-function \
+            --exclude-rule django-no-csrf-token \
             --strict --error --json . |
             jq -e '{
               results: [.results[] | {check_id, path, start, "end": .end, severity: .extra.severity}],

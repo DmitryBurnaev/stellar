@@ -23,7 +23,9 @@ Container base tags and the vulnerability database change independently of the
 source commit. Review findings against the actual artifact and scan date before
 adding an exception.
 
-The image build requires patched Alpine packages for OpenSSL and zlib. The
+The image build pins a multi-platform Python image digest and requires patched
+Alpine packages for OpenSSL, zlib, BusyBox, and SQLite. Update the digest and
+package minimums when reviewing future base image and vulnerability updates. The
 service image removes pip and its bundled bootstrap wheel after the locked
 application dependencies are installed. This keeps pip's vendored components
 and their SBOM out of the runtime filesystem.
@@ -39,9 +41,13 @@ pinned Python ruleset. The workflow excludes these exact IDs.
 - `return-not-in-function` matched four valid constructs, including SQLAdmin
   formatter lambdas and the return inside `DBSettings.database_dsn`.
   [Rule source](https://github.com/opengrep/opengrep-rules/blob/f1d2b562b414783763fd02a6ed2736eaed622efa/python/lang/maintainability/return.yaml)
+- `django-no-csrf-token` applies to Django templates. Stellar uses FastAPI and
+  Jinja, and `CSRFProtectionMiddleware` enforces same-origin requests.
 
 Ruff and mypy check Python syntax and types. Retest these examples before
 changing the exclusions when the Opengrep binary or rule revision changes.
+Individual callbacks have scoped `useless-inner-function` annotations because
+they capture task IDs.
 
 ## Run Trivy locally
 

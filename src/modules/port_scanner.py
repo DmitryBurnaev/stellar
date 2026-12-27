@@ -164,6 +164,7 @@ async def scan_tcp_ports(
     completed = 0
     progress_lock = asyncio.Lock()
 
+    # nosemgrep: useless-inner-function -- workers share the iterator and scan state.
     async def probe() -> None:
         nonlocal completed
         for port in iterator:
@@ -182,8 +183,13 @@ async def scan_tcp_ports(
         async with asyncio.TaskGroup() as group:
             for _ in range(min(concurrency, len(ports))):
                 group.create_task(probe())
-    except* OSError as group:
-        raise group.exceptions[0]
+    except ExceptionGroup as group:
+        network_errors, other_errors = group.split(OSError)
+        if network_errors is None:
+            raise
+        if other_errors is not None:
+            raise ExceptionGroup("Port scan failed", [network_errors.exceptions[0], other_errors])
+        raise network_errors.exceptions[0]
     return {
         "source": "local",
         "scanner": SCANNER,
