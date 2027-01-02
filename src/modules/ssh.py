@@ -97,6 +97,32 @@ async def resolve_ssh_connection(host: str, config_file: Path, timeout: int) -> 
     return result
 
 
+async def read_bounded(stream: asyncio.StreamReader, limit: int) -> bytes:
+    data = bytearray()
+    while chunk := await stream.read(65536):
+        if len(data) + len(chunk) > limit:
+            reason = "Stellar Agent response exceeds the size limit."
+            raise SSHError(reason, safe_reason=reason)
+        data.extend(chunk)
+    return bytes(data)
+
+
+async def agent_output(process: asyncio.subprocess.Process) -> tuple[bytes, bytes]:
+    assert process.stdout is not None and process.stderr is not None
+    readers = (
+        asyncio.create_task(read_bounded(process.stdout, 8 * 1024 * 1024 + 1)),
+        asyncio.create_task(read_bounded(process.stderr, 65536)),
+    )
+    try:
+        stdout, stderr = await asyncio.gather(*readers)
+    finally:
+        for reader in readers:
+            reader.cancel()
+        await asyncio.gather(*readers, return_exceptions=True)
+    await process.wait()
+    return stdout, stderr
+
+
 async def run_ssh_command(
     host: str,
     command: str,
@@ -132,8 +158,9 @@ async def run_ssh_command(
         stderr=asyncio.subprocess.PIPE,
     )
     try:
-        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=command_timeout)
-    except (TimeoutError, asyncio.CancelledError):
+        communication = agent_output(process) if operation == "agent" else process.communicate()
+        stdout, stderr = await asyncio.wait_for(communication, timeout=command_timeout)
+    except (TimeoutError, asyncio.CancelledError, SSHError):
         with suppress(ProcessLookupError):
             process.kill()
         await process.communicate()
@@ -144,7 +171,7 @@ async def run_ssh_command(
         host,
         operation,
         process.returncode,
-        decoded_stdout,
+        f"<agent report, {len(stdout)} bytes>" if operation == "agent" else decoded_stdout,
     )
     if process.returncode != 0:
         diagnostic = stderr.decode(errors="replace").lower()

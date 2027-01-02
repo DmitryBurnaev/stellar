@@ -60,7 +60,7 @@ if [[ "$mode" == "--scan" ]]; then
     config_id="sha256:${config_hash%% *}"
     printf '%s\n' "$config_id" > "$output/service-image-config"
     common=(--cache-dir "$scratch/trivy-cache" --config "" --ignorefile ""
-        --severity CRITICAL,HIGH,MEDIUM,LOW)
+        --severity "CRITICAL,HIGH,MEDIUM,LOW")
     status=0
     trivy fs "${common[@]}" --disable-telemetry --skip-version-check \
         --scanners vuln,misconfig --include-dev-deps --skip-check-update \
@@ -85,11 +85,37 @@ if [[ "$mode" == "--scan" ]]; then
     exit "$status"
 fi
 
-"${compose[@]}" build app test 2>&1 | tee "$output/build.log"
+mkdir "$context/ssh-target" "$scratch/ssh-client"
+ssh-keygen -q -t ed25519 -N '' -f "$context/ssh-target/host"
+ssh-keygen -q -t ed25519 -N '' -f "$scratch/ssh-client/key"
+printf 'restrict %s\n' "$(cat "$scratch/ssh-client/key.pub")" > "$context/ssh-target/authorized_keys"
+printf 'test-ssh %s\n' "$(cat "$context/ssh-target/host.pub")" > "$scratch/ssh-client/known_hosts"
+cat > "$scratch/ssh-client/config" <<'EOF'
+Host stellar-test
+    HostName test-ssh
+    User reader
+    IdentitiesOnly yes
+    IdentityFile /tmp/ssh/key
+EOF
+cp scripts/compose.checks.yaml "$context/"
+compose+=(--file "$context/compose.checks.yaml")
+"${compose[@]}" build app test test-ssh 2>&1 | tee "$output/build.log"
 docker image inspect "$DOCKER_IMAGE" --format '{{.Id}} {{.Os}}/{{.Architecture}}' > "$output/service-image"
 "${compose[@]}" run --rm -T --no-deps -e APP_SERVICE=lint test 2>&1 | tee "$output/lint.log"
-"${compose[@]}" run --rm -T test 2>&1 | tee "$output/pytest.log"
+# Extract as the unprivileged test user so the SSH identity has the correct owner.
+COPYFILE_DISABLE=1 tar -C "$scratch/ssh-client" -cf - config known_hosts key |
+    "${compose[@]}" run --rm -T --entrypoint sh test -ec '
+        mkdir -m 700 /tmp/ssh
+        tar -xf - -C /tmp/ssh
+        exec sh /app/docker-entrypoint
+    ' 2>&1 | tee "$output/pytest.log"
 "${compose[@]}" run --rm -T --entrypoint pytest \
     -e RUN_API_E2E=1 -e E2E_ARTIFACT_DIR=/tmp/stellar-e2e \
     test src/tests/e2e --confcutdir=src/tests/e2e -m e2e -q -o cache_dir=/tmp/stellar-pytest 2>&1 |
     tee "$output/http-e2e.log"
+
+# Both suites have all of their optional services in this Compose project.
+if grep -h '^SKIPPED ' "$output/pytest.log" "$output/http-e2e.log"; then
+    echo "Expected the full container suite to run without skips." >&2
+    exit 1
+fi

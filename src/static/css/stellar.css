@@ -358,6 +358,9 @@ a { color: #a8e7cf; }
 .server-check-badge { position: relative; }
 .server-check-badge:focus-visible::after { content: attr(data-tooltip); position: absolute; z-index: 20; bottom: calc(100% + .4rem); right: 0; width: max-content; max-width: 16rem; padding: .35rem .5rem; border-radius: .3rem; background: var(--tblr-body-color); color: var(--tblr-body-bg); font-size: .75rem; }
 .server-monitoring { margin-bottom: 1.25rem; }
+.kernel-summary { padding: .9rem 1rem; margin-bottom: 1rem; border: 1px solid var(--tblr-border-color); border-radius: .5rem; overflow-wrap: anywhere; }
+.kernel-summary h3 { margin: 0 0 .45rem; font-size: 1rem; }
+.kernel-summary p { margin: .25rem 0 .45rem; }
 .server-monitoring h3 { margin: 0 0 .6rem; font-size: 1rem; }
 .monitoring-connectivity { display: flex; flex-wrap: wrap; gap: .45rem 1.5rem; margin-bottom: .85rem; }
 .monitoring-signal { display: flex; align-items: baseline; flex-wrap: wrap; gap: .35rem .5rem; }
@@ -442,6 +445,20 @@ a { color: #a8e7cf; }
 .server-overview-status .overview-status-ok { border-color: var(--tblr-success); background: var(--tblr-success-bg-subtle); }
 .server-overview-status .overview-status-issue { border-color: var(--tblr-danger); background: var(--tblr-danger-bg-subtle); }
 .server-overview-status .overview-status-pending { border-color: var(--tblr-primary); background: var(--tblr-primary-bg-subtle); }
+.server-summary:has([data-report-age]) { container-type: inline-size; }
+@container (max-width: 41rem) {
+    .monitoring-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .45rem; }
+    .monitoring-metric { padding: .6rem; }
+    .monitoring-metric-heading { align-items: flex-start; flex-direction: column; gap: .15rem; }
+    .monitoring-metric .monitoring-source, .monitoring-capacity { font-size: .75rem; }
+    .server-overview-status { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; }
+    .server-overview-status > div:first-child { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+    .server-overview-status > div:first-child small { margin-left: auto; }
+}
+@container (max-width: 21rem) {
+    .monitoring-metrics, .server-overview-status { grid-template-columns: 1fr; }
+    .monitoring-metric-heading { flex-direction: row; }
+}
 .server-check-badge-unknown { color: var(--tblr-secondary-color); }
 .server-overview-actions, .server-tags { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: 1rem; }
 .server-tabs-header .server-tags { flex: 0 1 auto; flex-wrap: nowrap; overflow-x: auto; margin: 0; }

@@ -7,6 +7,26 @@ document.addEventListener("input", (event) => {
     });
 });
 
+// SSE refreshes the snapshot on new checks. Age it locally even if polling stops.
+function ageAgentReport() {
+    const timer = document.querySelector("[data-report-age]");
+    if (!timer) return;
+    const data = timer.dataset;
+    data.started ??= String(Date.now());
+    const elapsed = Math.max(0, Date.now() - Number(data.started));
+    const age = Number(data.reportAge) + Math.floor(elapsed / 1000);
+    timer.textContent = `${Math.floor(age / 60)}m ${age % 60}s`;
+    const block = timer.closest(".monitoring-signal");
+    if (age >= Number(data.ttl)) block.querySelector(".monitoring-stale").hidden = false;
+    const reachable = block.querySelector(".monitoring-state-ok");
+    if (reachable && Date.parse(data.now) + elapsed > Date.parse(data.overdue)) {
+        reachable.classList.replace("monitoring-state-ok", "monitoring-state-unknown");
+        reachable.textContent = "Overdue";
+    }
+}
+ageAgentReport();
+if (document.querySelector("[data-server-tabs]")) setInterval(ageAgentReport, 1000);
+
 let activeServerTab = location.hash.slice(1) || "summary";
 function selectServerTab(name, focus = false) {
     const root = document.querySelector("[data-server-tabs]");

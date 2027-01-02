@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from src.db.models import ServerCheck
 
 Metric = Literal["cpu", "memory", "disk"]
-Source = Literal["SSH", "DigitalOcean"]
+Source = Literal["SSH", "DigitalOcean", "Stellar Agent"]
 METRICS: tuple[Metric, ...] = ("cpu", "memory", "disk")
 STALE_AFTER = timedelta(minutes=90)
 
@@ -35,12 +35,27 @@ class Connectivity:
 
 
 @dataclass(frozen=True)
+class AgentStatus:
+    signal: Connectivity
+    version: str = ""
+    generated_at: datetime | None = None
+    age_seconds: int = 0
+    stale: bool = False
+    ttl_seconds: int = 0
+
+    @property
+    def overdue_at(self) -> datetime | None:
+        return self.signal.checked_at + STALE_AFTER if self.signal.checked_at else None
+
+
+@dataclass(frozen=True)
 class Monitoring:
     measurements: dict[Metric, Measurement]
     ssh: Connectivity
     provider: Connectivity | None
     provider_errors: tuple[str, ...]
     now: datetime
+    agent: AgentStatus | None = None
 
     def stale(self, timestamp: datetime) -> bool:
         return self.now - timestamp > STALE_AFTER
@@ -98,7 +113,8 @@ def usage(
 def ssh_measurements(result: dict[str, Any], finished_at: datetime) -> list[Measurement]:
     sections = mapping(result.get("sections"))
     times = mapping(result.get("ssh_sampled_at"))
-    samples = [cpu(sections.get("cpu"), timestamp(times.get("cpu")) or finished_at, "SSH")]
+    source: Source = "Stellar Agent" if result.get("agent") else "SSH"
+    samples = [cpu(sections.get("cpu"), timestamp(times.get("cpu")) or finished_at, source)]
     for metric in METRICS[1:]:
         values = sections.get(metric)
         if not isinstance(values, dict):
@@ -116,7 +132,7 @@ def ssh_measurements(result: dict[str, Any], finished_at: datetime) -> list[Meas
                 size,
                 used,
                 timestamp(times.get(metric)) or finished_at,
-                "SSH",
+                source,
                 approximate=approximate,
             )
         )
@@ -161,10 +177,57 @@ def ssh_connectivity(check: "ServerCheck | None") -> Connectivity:
     return Connectivity("Check failed", "issue", at)
 
 
+def agent_status(checks: "Sequence[ServerCheck]", alias: str, now: datetime) -> AgentStatus:
+    attempts = sorted(
+        (
+            check
+            for check in checks
+            if check.kind in ("ssh", "inventory")
+            and check.finished_at
+            and (check.result or {}).get("agent_alias") == alias
+        ),
+        key=lambda check: timestamp(check.finished_at) or now,
+        reverse=True,
+    )
+    if not attempts:
+        return AgentStatus(Connectivity("Not checked", "unknown"))
+    last = next(
+        (
+            mapping(check.result.get("agent"))
+            for check in attempts
+            if check.result and check.result.get("agent")
+        ),
+        {},
+    )
+    received = timestamp(last.get("received_at"))
+    generated = timestamp(last.get("generated_at"))
+    if not received or not generated:
+        return AgentStatus(Connectivity("Check failed", "issue"))
+    if attempts[0].status == "failed":
+        signal = Connectivity("Check failed", "issue", received)
+    elif now - received > STALE_AFTER:
+        signal = Connectivity("Overdue", "unknown", received)
+    else:
+        signal = Connectivity("Reachable", "ok", received)
+    age = max(
+        int((now - generated).total_seconds()),
+        last["age_seconds"] + max(0, int((now - received).total_seconds())),
+    )
+    return AgentStatus(
+        signal,
+        last["agent_version"],
+        generated,
+        age,
+        last["stale"] or age >= last["ttl_seconds"],
+        last["ttl_seconds"],
+    )
+
+
 def server_monitoring(
     checks: "Sequence[ServerCheck]",
     *,
     droplet: tuple[int, str] | None = None,
+    agent_alias: str | None = None,
     now: datetime | None = None,
 ) -> Monitoring:
     """Adapt stored snapshots and select one observation per metric."""
@@ -214,8 +277,11 @@ def server_monitoring(
                 measurements[sample.metric] = sample
     if provider is not None and provider.checked_at is None and provider_attempt_at is not None:
         provider = Connectivity("Unavailable", "unknown", provider_attempt_at)
-    return Monitoring(measurements, ssh_connectivity(ssh), provider, provider_errors, current)
+    agent = agent_status(checks, agent_alias, current) if agent_alias else None
+    return Monitoring(
+        measurements, ssh_connectivity(ssh), provider, provider_errors, current, agent
+    )
 
 
 def measurement_rank(sample: Measurement) -> tuple[bool, datetime, bool]:
-    return not sample.approximate, sample.sampled_at, sample.source == "SSH"
+    return not sample.approximate, sample.sampled_at, sample.source != "DigitalOcean"

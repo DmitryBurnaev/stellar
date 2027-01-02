@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypedDict
 
+from src.modules.agent import parse_report
 from src.modules.ssh import SSHError, run_ssh_command
 from src.settings.app import AppSettings
 
@@ -126,7 +127,7 @@ def parse_images(output: str) -> list[dict[str, Any]]:
 
 
 async def collect_server(
-    alias: str, settings: AppSettings, *, runtime: bool = False
+    alias: str, settings: AppSettings, *, runtime: bool = False, use_agent: bool = False
 ) -> dict[str, Any]:
     """Preserve independently successful sections when another command fails."""
     if settings.ssh_config_file is None or settings.ssh_known_hosts_file is None:
@@ -138,6 +139,9 @@ async def collect_server(
         "command_timeout": settings.ssh_command_timeout,
         "agent_socket": settings.ssh_auth_sock,
     }
+    if use_agent:
+        raw = await run_ssh_command(alias, "stellar-refresh", operation="agent", **kwargs)
+        return parse_report(raw, runtime=runtime)
     await run_ssh_command(alias, "true", operation="connection", **kwargs)
     result: dict[str, Any] = {"available": True, "sections": {}, "errors": {}}
     sampled_at: dict[str, str] = {}

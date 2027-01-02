@@ -433,7 +433,7 @@ def test_database_schema_and_permission_defaults(harness: Harness) -> None:
     )
     assert {row["column_name"] for row in rows} == set(FLAGS)
     assert all(row["is_nullable"] == "NO" and row["column_default"] == "false" for row in rows)
-    assert harness.metadata["alembic_head"] == "0006"
+    assert harness.metadata["alembic_head"] == "0007"
 
 
 def test_independent_sessions_and_live_browser_permissions(harness: Harness) -> None:
@@ -526,6 +526,7 @@ def test_inventory_sqladmin_and_browser(harness: Harness) -> None:
         {
             "ip_address": "192.0.2.5",
             "ssh_alias": "server-test",
+            "use_agent": "y",
             "provider": str(provider_id),
             "save": "Save",
         },
@@ -606,6 +607,7 @@ def test_inventory_sqladmin_and_browser(harness: Harness) -> None:
         assert "No domains" not in tagged.text
         detail = browser.get(f"/servers/{server_id}")
         assert detail.status_code == 200 and "Database" in detail.text
+        assert "Stellar Agent" in detail.text and "Last heartbeat" in detail.text
         assert 'aria-label="Connectivity"' in detail.text and "Running containers" in detail.text
         assert browser.post(f"/servers/{server_id}/check").status_code == 403
         harness.update_account(account, ("can_access_admin",))
