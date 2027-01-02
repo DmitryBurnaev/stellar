@@ -1,7 +1,7 @@
 # Stellar
 
 Stellar is a control panel for managing server groups, monitoring availability, and
-coordinating updates. Version 0.1.0 provides the web dashboard, user and API token
+coordinating updates. It provides the web dashboard, user and API token
 administration, server inventory, on-demand checks, and a protected system health endpoint.
 
 The shared application infrastructure and regression tests originate from
@@ -261,12 +261,17 @@ for scan coverage and reporting.
 
 ## Release
 
-After the checks pass on `main`, push a numeric semantic-version tag from that
-commit. The first release uses `0.1.0`.
+Stellar and Stellar Agent use calendar tags in the form `YYYY.M.N`, where
+`YYYY` is the four-digit year, `M` is the month (1–12) and `N` is the release
+number within that month. Omit the `v` prefix and leading zeros. For example,
+`2026.12.3` and `2027.1.3` are valid tags.
+
+After checks pass on `main`, tag that commit. Replace the example with the
+intended release version.
 
 ```sh
-git tag -a 0.1.0 -m "Stellar 0.1.0"
-git push origin refs/tags/0.1.0
+git tag -a 2026.12.3 -m "Stellar 2026.12.3"
+git push origin refs/tags/2026.12.3
 ```
 
 The Release workflow runs the checks and scans on the tagged commit before GHCR
@@ -279,6 +284,6 @@ first publication. For a private package, authenticate to GHCR before pulling.
 Use the versioned image with the PostgreSQL configuration above.
 
 ```sh
-docker pull ghcr.io/dmitryburnaev/stellar:0.1.0
-DOCKER_IMAGE=ghcr.io/dmitryburnaev/stellar:0.1.0 docker compose up --no-build -d app worker scheduler
+docker pull ghcr.io/dmitryburnaev/stellar:2026.12.3
+DOCKER_IMAGE=ghcr.io/dmitryburnaev/stellar:2026.12.3 docker compose up --no-build -d app worker scheduler
 ```

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "agent_version": "1.0.0",
+  "agent_version": "2026.12.3",
   "hostname": "node-01",
   "generated_at": "2026-01-02T03:04:05Z",
   "ttl_seconds": 600,

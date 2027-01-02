@@ -869,7 +869,7 @@ async def test_agent_jobs_and_heartbeat(
             assert (await client.post(url + path)).status_code == 303
             await tasks.run_server_check(publish_check.await_args_list[-1].args[0])
         page = (await client.get(url)).text
-        assert "Stellar Agent 1.0.0" in page and "25.5%" in page and "libssl3:amd64" in page
+        assert "Stellar Agent 2026.12.3" in page and "25.5%" in page and "libssl3:amd64" in page
         assert "6.1.0-26-amd64" in page and "Update status unknown" in page
         assert "15 ноя 2023 00:56 МСК" in page and "15 ноя 2023 01:13 МСК" in page
         assert "Stale" in page and "Reachable" in page
@@ -879,7 +879,7 @@ async def test_agent_jobs_and_heartbeat(
         assert (await client.post(url + "/check")).status_code == 303
         await tasks.run_server_check(publish_check.await_args_list[-1].args[0])
         page = (await client.get(url)).text
-        assert "Check failed" in page and "Stellar Agent 1.0.0" in page
+        assert "Check failed" in page and "Stellar Agent 2026.12.3" in page
         assert [call.args for call in remote.await_args_list] == [
             ("restricted", "stellar-refresh")
         ] * 3
