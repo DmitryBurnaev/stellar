@@ -1,0 +1,42 @@
+# Loaded only by verify-containers.sh in a disposable Compose project.
+services:
+  test:
+    environment:
+      PYTEST_ADDOPTS: "-rs --color=no"
+      STELLAR_TEST_LOCAL_NETWORK: "1"
+      STELLAR_TEST_SSH_CONFIG: /tmp/ssh/config
+      STELLAR_TEST_SSH_KNOWN_HOSTS: /tmp/ssh/known_hosts
+      RUN_REDIS_E2E: "1"
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
+      test-ssh:
+        condition: service_healthy
+
+  test-ssh:
+    profiles: [test]
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM debian:bookworm-slim
+        RUN apt-get update && apt-get install -y --no-install-recommends openssh-server \
+            && useradd --create-home --shell /bin/sh reader && mkdir /run/sshd \
+            && rm -f /etc/ssh/ssh_host_*_key*
+    volumes:
+      - ./ssh-target:/run/keys:ro
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        install -m 0600 /run/keys/host /run/host
+        install -m 0644 /run/keys/authorized_keys /etc/ssh/authorized_keys
+        exec /usr/sbin/sshd -D -e -h /run/host -o AllowUsers=reader \
+            -o AuthorizedKeysFile=/etc/ssh/authorized_keys -o UsePAM=yes \
+            -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
+            -o PermitRootLogin=no
+    healthcheck:
+      test: ["CMD", "ssh-keyscan", "-T", "2", "-t", "ed25519", "127.0.0.1"]
+      interval: 2s
+      timeout: 3s
+      retries: 15

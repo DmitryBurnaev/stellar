@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "agent_version": "2026.12.3",
+  "hostname": "node-01",
+  "generated_at": "2026-01-02T03:04:05Z",
+  "ttl_seconds": 600,
+  "age_seconds": 15,
+  "stale": false,
+  "sections": {
+    "os": {"ID": "debian", "PRETTY_NAME": "Debian GNU/Linux 12"},
+    "packages": [{"name": "libssl3:amd64", "version": "3.0.1", "architecture": "amd64"}],
+    "updates": [{"name": "libssl3", "version": "3.0.2", "architecture": "amd64"}],
+    "apt_checked": null,
+    "package_updates": 1700000000,
+    "kernel_updates": 1699999000,
+    "kernel": {"release": "6.1.0-26-amd64", "build": "#1 SMP PREEMPT_DYNAMIC Debian 6.1.112-1", "architecture": "x86_64", "reboot_requested": false, "container_detected": false},
+    "images": [{"name": "app:1", "id": "sha256:abc", "digests": [], "created": "2025-01-01T00:00:00Z", "size": 2048}],
+    "cpu": 25.5,
+    "load": {"values": [0.1, 0.3, 0.4], "cpus": 4},
+    "memory": {"total": 4096, "available": 1024},
+    "disk": {"total": 8192, "used": 4096, "available": 3072},
+    "containers": [{"name": "app", "image": "app:1", "ports": "80/tcp", "uptime": "Up 3 days"}]
+  },
+  "errors": {}
+}

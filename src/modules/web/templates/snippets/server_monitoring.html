@@ -15,6 +15,22 @@
     <h3 id="server-monitoring-title">{{ server.ip_address or 'Not assigned' }}</h3>
     <div class="monitoring-connectivity" aria-label="Connectivity">
         {{ connectivity('SSH', monitoring.ssh) }}
+        {% if monitoring.agent %}
+        {% set agent = monitoring.agent %}
+        <div class="monitoring-signal">
+            <span>Stellar Agent {{ agent.version }}</span>
+            <span class="monitoring-state monitoring-state-{{ agent.signal.tone }}">{{ agent.signal.state }}</span>
+            <small class="muted">Last heartbeat
+                {% if agent.signal.checked_at %}
+                <time datetime="{{ agent.signal.checked_at.isoformat() }}">{{ agent.signal.checked_at | moscow_datetime }} МСК</time>
+                · Report <time datetime="{{ agent.generated_at.isoformat() }}">{{ agent.generated_at | moscow_datetime }} МСК</time>
+                (<span data-report-age="{{ agent.age_seconds }}" data-ttl="{{ agent.ttl_seconds }}"
+                       data-now="{{ monitoring.now.isoformat() }}" data-overdue="{{ agent.overdue_at.isoformat() }}">{{ agent.age_seconds // 60 }}m {{ agent.age_seconds % 60 }}s</span> old)
+                <span class="monitoring-stale" {% if not agent.stale %}hidden{% endif %}> · Stale</span>
+                {% else %}never{% endif %}
+            </small>
+        </div>
+        {% endif %}
         {% if monitoring.provider %}{{ connectivity('DigitalOcean', monitoring.provider) }}{% endif %}
     </div>
     <div class="monitoring-metrics">

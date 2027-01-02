@@ -53,6 +53,7 @@ async def test_permission_schema_at_migration_head() -> None:
             )
         )
         command.upgrade(config, "head")
+        assert connection.scalar(sa.text("SELECT use_agent FROM servers")) is False
         assert (
             connection.scalar(sa.text("SELECT count(*) FROM application_servers WHERE url IS NULL"))
             == 1

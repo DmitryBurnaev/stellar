@@ -81,7 +81,7 @@ async def run_server_check(check_id: int) -> None:
         server = await session.get(Server, check.server_id)
         if server is None:
             return
-        kind, alias = check.kind, server.ssh_alias
+        kind, alias, use_agent = check.kind, server.ssh_alias, server.use_agent
         provider_id, external_id = server.provider_id, server.external_id
         provider_type = server.provider.provider_type
         encrypted_provider_token = server.provider.encrypted_token
@@ -182,7 +182,11 @@ async def run_server_check(check_id: int) -> None:
                             check_id,
                             failure_details(exc),
                         )
-                collected = await collect_server(alias, app_settings, runtime=kind == "ssh")
+                if use_agent:
+                    result = {**(result or {}), "agent_alias": alias}
+                collected = await collect_server(
+                    alias, app_settings, runtime=kind == "ssh", use_agent=use_agent
+                )
                 result = {**(result or {}), **collected}
                 if result["errors"]:
                     status = "partial"

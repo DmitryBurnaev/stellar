@@ -1,7 +1,7 @@
 # Stellar
 
 Stellar is a control panel for managing server groups, monitoring availability, and
-coordinating updates. Version 0.1.0 provides the web dashboard, user and API token
+coordinating updates. It provides the web dashboard, user and API token
 administration, server inventory, on-demand checks, and a protected system health endpoint.
 
 The shared application infrastructure and regression tests originate from
@@ -158,6 +158,47 @@ Environment variables take precedence over `.env`, including for workers launche
 from an IDE.
 Set `SSH_CONNECT_TIMEOUT` and `SSH_COMMAND_TIMEOUT` in seconds if needed.
 
+### Use Stellar Agent over restricted SSH
+
+Apply Alembic revision `0007` with `make migrate` before restarting the app,
+worker and scheduler. Existing and imported servers default to direct SSH.
+Migrate one server at a time.
+
+1. Follow the [Stellar Agent installation guide](https://github.com/DmitryBurnaev/stellar-agent#add-a-server)
+   to install a verified binary and a dedicated public key on the target.
+   Keep the worker's reader identity separate from administrative credentials.
+2. Set up the worker files and socket described above. Use a new alias with
+   `User stellar`, `IdentitiesOnly yes` and the matching public identity file.
+   Pin the verified host key. Test with `stellar-refresh` and `stellar-report`.
+   The restricted key rejects direct SSH commands such as `true`.
+3. In SQLAdmin → Servers, set **SSH alias** and check **Use Stellar Agent**
+   in the same edit. Run **Check runtime** and **Refresh inventory**. Inspect
+   Summary and the two check results, then revoke obsolete worker access.
+
+Each check requests a single [JSON v1 report](https://github.com/DmitryBurnaev/stellar-agent/blob/main/docs/protocol.md)
+with `stellar-refresh`. The host reuses its snapshot for 600 seconds by default.
+Every cache miss collects both groups. Stellar saves the requested group,
+kernel details and both maintenance dates. A valid partial response counts as a heartbeat. SSH or
+protocol failures retain the previous receipt time and never trigger direct
+commands. Summary shows the agent version, last successful receipt, report
+age and a **Stale** marker after the TTL. **Overdue** means no successful poll
+in 90 minutes. Polls follow the two Taskiq schedules above. There is no push
+connection. To return to direct mode, change the alias and clear the checkbox
+only after provisioning the intended direct access.
+
+The agent reports the running kernel release, build and architecture.
+Stellar lists installed versioned Linux images and available image upgrades
+from local APT indexes, including image meta packages. These indexes can be
+outdated. A system reboot request can come from any package. The container
+marker warns that its packages cannot describe host kernel updates.
+
+Summary keeps the last successful APT package upgrade and the last install
+or upgrade of a versioned kernel image separate from manual entries and index
+refreshes. APT history includes rotated gzip logs. Previously observed events
+survive log rotation in Stellar. No recorded event means unknown, including
+on custom kernels and machines updated outside APT. Earlier reports without
+kernel fields remain readable. Update Stellar before deploying the new agent.
+
 The check reads OS release information, installed dpkg packages, available APT
 updates, the APT update timestamp and the images of running and stopped Docker
 containers. It uses the server's existing APT indexes. Configure the SSH account
@@ -198,26 +239,39 @@ The test reads host metadata and verifies host-key rejection.
 ## Verify
 
 Run `make lint` and `make test` for the local Python checks.
-Use the following command to run the full container checks from CI.
+[PR checks](.github/workflows/checks.yaml) for `main` run on Linux amd64 and
+arm64. To reproduce them locally, use Node.js, ShellCheck, Docker Compose
+and ssh-keygen.
 
 ```sh
+node --check src/static/js/inventory.js
+shellcheck scripts/verify-containers.sh
 bash scripts/verify-containers.sh
 ```
 
-This builds the service and test images and runs the linters, PostgreSQL
-migrations, pytest, and real HTTP tests with disposable storage. Logs are saved
-under `.local/verification/`. For host PostgreSQL e2e setup, see the
+The script builds the images and runs lint, PostgreSQL migrations, pytest,
+loopback TCP/UDP checks and HTTP/WebSocket tests. It provisions PostgreSQL,
+Redis and a Debian SSH target with temporary keys in an isolated Compose
+project. The SSH collector connects as an unprivileged user. No credentials
+for a real server are needed. Skipped tests fail this full check.
+Logs are saved under `.local/verification/`.
+For host PostgreSQL e2e setup, see the
 [HTTP test guide](src/tests/e2e/README.md). See [security scans](docs/security-scanning.md)
 for scan coverage and reporting.
 
 ## Release
 
-After the checks pass on `main`, push a numeric semantic-version tag from that
-commit. The first release uses `0.1.0`.
+Stellar and Stellar Agent use calendar tags in the form `YYYY.M.N`, where
+`YYYY` is the four-digit year, `M` is the month (1–12) and `N` is the release
+number within that month. Omit the `v` prefix and leading zeros. For example,
+`2026.12.3` and `2027.1.3` are valid tags.
+
+After checks pass on `main`, tag that commit. Replace the example with the
+intended release version.
 
 ```sh
-git tag -a 0.1.0 -m "Stellar 0.1.0"
-git push origin refs/tags/0.1.0
+git tag -a 2026.12.3 -m "Stellar 2026.12.3"
+git push origin refs/tags/2026.12.3
 ```
 
 The Release workflow runs the checks and scans on the tagged commit before GHCR
@@ -230,6 +284,6 @@ first publication. For a private package, authenticate to GHCR before pulling.
 Use the versioned image with the PostgreSQL configuration above.
 
 ```sh
-docker pull ghcr.io/dmitryburnaev/stellar:0.1.0
-DOCKER_IMAGE=ghcr.io/dmitryburnaev/stellar:0.1.0 docker compose up --no-build -d app worker scheduler
+docker pull ghcr.io/dmitryburnaev/stellar:2026.12.3
+DOCKER_IMAGE=ghcr.io/dmitryburnaev/stellar:2026.12.3 docker compose up --no-build -d app worker scheduler
 ```

@@ -1,0 +1,34 @@
+{% set kernel = sections.kernel %}
+<section class="kernel-summary" aria-labelledby="kernel-heading">
+    <h3 id="kernel-heading">Linux kernel</h3>
+    <div class="monitoring-signal">
+        <strong>{{ kernel.release }}</strong>
+        <span class="muted">{{ kernel.architecture }}</span>
+        {% if kernel.container_detected %}
+        <span class="badge bg-blue-lt">Container</span>
+        {% elif kernel.candidates %}
+        <span class="monitoring-state monitoring-state-issue">Update available</span>
+        {% elif not kernel.installed or kernel.candidates is none %}
+        <span class="muted">Update status unknown</span>
+        {% else %}
+        <span class="muted">No kernel upgrades listed in local APT indexes</span>
+        {% endif %}
+        {% if kernel.reboot_requested %}
+        <span class="monitoring-state monitoring-state-issue">System reboot requested</span>
+        {% endif %}
+    </div>
+    <p class="muted">{{ kernel.build }}</p>
+    {% if kernel.container_detected %}
+    <p>The container shares its host’s kernel. Check the host for kernel upgrades and reboot requirements.</p>
+    {% endif %}
+    {% if kernel.installed or kernel.candidates %}
+    <ul class="mb-2">
+        {% for label, packages in [('Installed', kernel.installed), ('Available', kernel.candidates)] %}
+        {% for package in packages or [] %}
+        <li>{{ label }} · <code>{{ package.name }}</code> · {{ package.version }}</li>
+        {% endfor %}
+        {% endfor %}
+    </ul>
+    {% endif %}
+    <small class="muted">Sampled {{ section_dates.kernel | moscow_datetime }} МСК</small>
+</section>

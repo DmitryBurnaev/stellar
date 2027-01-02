@@ -187,6 +187,7 @@ class Server(BaseModel):
     ip_address: Mapped[str | None] = mapped_column(sa.String(45), unique=True)
     scan_address: Mapped[str | None] = mapped_column(sa.String(45))
     ssh_alias: Mapped[str] = mapped_column(sa.String(255))
+    use_agent: Mapped[bool] = mapped_column(default=False, server_default=sa.false())
     name: Mapped[str] = mapped_column(
         sa.String(255),
         default=lambda context: (

@@ -594,12 +594,20 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
         tasks.refresh_status(check)
     sections: dict[str, Any] = {}
     section_dates: dict[str, Any] = {}
+    kernel_updated_at = None
     for check in checks:
         if check.kind in ("ssh", "inventory") and check.result:
             for name, value in check.result.get("sections", {}).items():
+                if name in {"kernel", "kernel_updated_at"}:
+                    if not server.use_agent or check.result.get("agent_alias") != server.ssh_alias:
+                        continue
+                    if name == "kernel_updated_at" and value:
+                        kernel_updated_at = max(kernel_updated_at or value, value)
                 if name not in sections:
                     sections[name] = value
-                    section_dates[name] = check.finished_at
+                    section_dates[name] = check.result.get("agent", {}).get(
+                        "generated_at", check.finished_at
+                    )
     favorite_keys = {(item.kind, item.name) for item in favorites}
     present_keys = {
         (kind, item["name"])
@@ -653,8 +661,12 @@ async def server_detail(request: Request, server_id: int, user: InventoryUser) -
             "return_query": request.query_params.get("return_query", ""),
             "checks": checks[:20],
             "latest_ssh": latest_ssh,
-            "monitoring": server_monitoring(checks, droplet=droplet),
+            "monitoring": server_monitoring(
+                checks, droplet=droplet, agent_alias=server.ssh_alias if server.use_agent else None
+            ),
             "latest_inventory": latest_inventory,
+            "kernel_updated_at": kernel_updated_at,
+            "packages_updated_at": automatic_update,
             "ssh_connection": ssh_connection,
             "latest_scan": latest_scan,
             "server_tags": sorted({tag.name for tag in server.tags} | set(provider_tags)),

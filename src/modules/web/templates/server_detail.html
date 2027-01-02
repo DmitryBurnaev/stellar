@@ -58,9 +58,27 @@
     {% include "snippets/server_monitoring.html" %}
     <div class="server-overview-status" aria-label="Maintenance">
         {% set state = latest_inventory.status if latest_inventory else 'missing' %}
-        <div class="overview-status-{{ 'ok' if state == 'succeeded' else ('pending' if inventory_running else 'issue') }}"><span class="muted">Inventory</span><strong>{{ state | capitalize if latest_inventory else 'Not checked' }}</strong>{% if latest_inventory %}<small>{{ (latest_inventory.finished_at or latest_inventory.started_at) | moscow_datetime }} МСК</small>{% endif %}</div>
-        {% if server_update is defined %}<div class="overview-status-{{ 'issue' if server_update.stale else ('ok' if server_update.updated_at else 'unknown') }}"><span class="muted">Last update</span><strong>{{ (server_update.updated_at | moscow_datetime ~ ' МСК') if server_update.updated_at else 'Unknown' }}</strong>{% if server_update.source %}<small>{{ server_update.source }}</small>{% endif %}</div>{% endif %}
+        <div class="overview-status-{{ 'ok' if state == 'succeeded' else ('pending' if inventory_running or state == 'partial' else 'issue') }}">
+            <span class="muted">Inventory</span>
+            <strong>{{ state | capitalize if latest_inventory else 'Not checked' }}</strong>
+            {% if latest_inventory %}<small>{{ (latest_inventory.finished_at or latest_inventory.started_at) | moscow_datetime }} МСК</small>{% endif %}
+            {% if state == 'partial' and latest_inventory.result and latest_inventory.result.errors %}
+            <small>Issues · {{ latest_inventory.result.errors | join(', ') }}</small>
+            {% endif %}
+        </div>
+        {% if server.use_agent %}
+        {% for label, stamp in [('Last package upgrade', packages_updated_at), ('Last kernel image change', kernel_updated_at)] %}
+        <div>
+            <span class="muted">{{ label }}</span>
+            <strong>{{ (stamp | moscow_datetime ~ ' МСК') if stamp else 'Unknown' }}</strong>
+            <small>{{ 'APT history' if stamp else 'No recorded APT event' }}</small>
+        </div>
+        {% endfor %}
+        {% elif server_update is defined %}<div class="overview-status-{{ 'issue' if server_update.stale else ('ok' if server_update.updated_at else 'unknown') }}"><span class="muted">Last update</span><strong>{{ (server_update.updated_at | moscow_datetime ~ ' МСК') if server_update.updated_at else 'Unknown' }}</strong>{% if server_update.source %}<small>{{ server_update.source }}</small>{% endif %}</div>{% endif %}
     </div>
+    {% if server.use_agent and sections.kernel %}
+    {% include "snippets/kernel.html" %}
+    {% endif %}
     {% if latest_ssh and latest_ssh.error %}<p class="form-alert" role="alert">{{ latest_ssh.error }}</p>{% endif %}
     {% if latest_scan and latest_scan.error %}<p class="form-alert" role="alert">{{ latest_scan.error }}</p>{% endif %}
     {% if scanning and latest_scan.result %}

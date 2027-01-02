@@ -745,7 +745,9 @@ async def test_simultaneous_checks_for_one_server_are_serialized(
     active = 0
     maximum = 0
 
-    async def collect(alias: str, settings: object, *, runtime: bool = False) -> dict:
+    async def collect(
+        alias: str, settings: object, *, runtime: bool = False, use_agent: bool = False
+    ) -> dict:
         nonlocal active, maximum
         active += 1
         maximum = max(maximum, active)
@@ -824,3 +826,63 @@ async def test_schedule_enqueues_configured_providers_once(
         runs = (await session.scalars(sa.select(ProviderSyncRun))).all()
         assert {run.provider_id for run in runs} == {provider.id for provider in providers[:2]}
         assert {run.status for run in runs} == {"queued"}
+
+
+@pytest.mark.postgresql
+async def test_agent_jobs_and_heartbeat(
+    inventory_database: async_sessionmaker,
+    test_app: StellarAPP,
+    monkeypatch: pytest.MonkeyPatch,
+    publish_check: AsyncMock,
+) -> None:
+    async with inventory_database() as session:
+        server = Server(ssh_alias="restricted", use_agent=True, provider=Provider(name="agent"))
+        session.add(server)
+        await session.commit()
+        server_id = server.id
+    user = User(
+        username="operator",
+        password="unused",
+        is_active=True,
+        is_admin=False,
+        can_view_inventory=True,
+    )
+    monkeypatch.setattr(auth, "get_current_web_user", AsyncMock(return_value=user))
+    monkeypatch.setenv("SSH_CONFIG_FILE", "/config")
+    monkeypatch.setenv("SSH_KNOWN_HOSTS_FILE", "/known")
+    monkeypatch.setattr(
+        tasks, "resolve_ssh_connection", AsyncMock(return_value={"alias": "restricted"})
+    )
+    report = (Path(__file__).parents[1] / "agent-v1.json").read_text()
+    remote = AsyncMock(side_effect=[report, report, SSHError("disconnected")])
+    monkeypatch.setattr("src.modules.server_checks.run_ssh_command", remote)
+    url = f"/servers/{server_id}"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=test_app),
+        base_url="https://testserver",
+        headers={"Origin": "https://testserver"},
+    ) as client:
+        assert "Last heartbeat" in (await client.get(url)).text
+        assert (await client.post(url + "/check")).status_code == 403
+        user.can_run_server_checks = True
+        for path in ("/check", "/inventory"):
+            assert (await client.post(url + path)).status_code == 303
+            await tasks.run_server_check(publish_check.await_args_list[-1].args[0])
+        page = (await client.get(url)).text
+        assert "Stellar Agent 2026.12.3" in page and "25.5%" in page and "libssl3:amd64" in page
+        assert "6.1.0-26-amd64" in page and "Update status unknown" in page
+        assert "15 ноя 2023 00:56 МСК" in page and "15 ноя 2023 01:13 МСК" in page
+        assert "Stale" in page and "Reachable" in page
+        user.can_run_server_checks = False
+        assert (await client.post(url + "/inventory")).status_code == 403
+        user.is_admin = True
+        assert (await client.post(url + "/check")).status_code == 303
+        await tasks.run_server_check(publish_check.await_args_list[-1].args[0])
+        page = (await client.get(url)).text
+        assert "Check failed" in page and "Stellar Agent 2026.12.3" in page
+        assert [call.args for call in remote.await_args_list] == [
+            ("restricted", "stellar-refresh")
+        ] * 3
+        user.is_admin = False
+        user.can_view_inventory = False
+        assert (await client.get(url)).status_code == 403
